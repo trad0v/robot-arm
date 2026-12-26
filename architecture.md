@@ -6,6 +6,12 @@ Download the raw HTML and open it locally. Select objects **31–34**, step thro
 
 ![Wrist sensing and grasp selection on Linux feed the coordinate action on the STM32. The lower row shows the implemented control loop.](docs/overview.svg)
 
+## Simulated wrist sensing
+
+[Godot scene and channel setup](simulation/README.md) · [ROS 2 bridge](simulation/bridge.py)
+
+The virtual wrist streams RGB and ToF from the same pose. The bridge sends simulated data to ROS. Perception does not yet select or correct a grasp.
+
 ## Picking object 32
 
 | Request | Response | Status |
@@ -111,6 +117,7 @@ Paths are relative to the repository root. Each row lists the files directly in 
 | [docs/](docs/) | Interactive guide, diagrams and integration plan | [architecture.html](docs/architecture.html), [design.md](docs/design.md), [overview.svg](docs/overview.svg), [timeout.svg](docs/timeout.svg) |
 | [mechanical/](mechanical/) | Original arm, sensor variant, cover assembly and preview | [robot-arm-sensor.sc](mechanical/robot-arm-sensor.sc), [robot-arm.sc](mechanical/robot-arm.sc), [sensor-cover.png](mechanical/sensor-cover.png), [sensor-cover.step](mechanical/sensor-cover.step) |
 | [electronics/](electronics/) | Wrist PCB requirements and open decisions | [README.md](electronics/README.md) |
+| [simulation/](simulation/) | Godot scene, virtual wrist sensors and ROS bridge | [.gitignore](simulation/.gitignore), [README.md](simulation/README.md), [arm.gd](simulation/arm.gd), [arm.tscn](simulation/arm.tscn), [bridge.py](simulation/bridge.py), [build.sh](simulation/build.sh), [model.cpp](simulation/model.cpp), [pack.gd](simulation/pack.gd), [project.godot](simulation/project.godot), [sample.c](simulation/sample.c), [sensors.gd](simulation/sensors.gd), [test_bridge.py](simulation/test_bridge.py) |
 | [test/](test/) | Servo simulation, unit tests, timing, link and ROS acceptance tests | [acceptance.py](test/acceptance.py), [arm_test.c](test/arm_test.c), [cable.py](test/cable.py), [fasttick.c](test/fasttick.c), [frame_test.c](test/frame_test.c), [rig.py](test/rig.py), [sim.c](test/sim.c), [speed.c](test/speed.c), [stress.c](test/stress.c), [trace.c](test/trace.c) |
 | [third_party/](third_party/) | Dependency retrieval, patches and Bazel integration | [BUILD.bazel](third_party/BUILD.bazel), [changes.patch](third_party/changes.patch), [fetch.sh](third_party/fetch.sh), [pico_ros.BUILD](third_party/pico_ros.BUILD) |
 | [platforms/](platforms/) | Bazel CPU targets and toolchains | [BUILD.bazel](platforms/BUILD.bazel) |

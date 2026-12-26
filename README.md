@@ -6,6 +6,10 @@ A tabletop arm with an STM32 motion controller and a ROS 2 Jazzy interface. The 
 
 [![How the Linux companion and the STM32 divide a pick](docs/overview.svg)](architecture.md)
 
+## See the wrist sensors
+
+[Open the Godot simulation](simulation/README.md) to replay the same pick and switch the RGB and 16 × 16 ToF channels independently. The optional ROS 2 bridge publishes images, intrinsics, point clouds and transforms under simulation-specific names. The controller still follows a coordinate goal.
+
 ## Run the host simulation
 
 On Linux with GCC and GNU Make, run `make check-arm` from the repository root. This test uses simulated servos and needs no ROS installation. For the embedded builds and ROS acceptance suite, follow [the build instructions](PLAN.md#6-files-build-and-tests). The current server accepts `bolt`, `cup` or `generic` plus a base-frame point. It refuses new picks while the gripper senses a load. Place and release remain planned.
