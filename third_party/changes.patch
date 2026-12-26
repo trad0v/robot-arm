@@ -1,0 +1,112 @@
+Changes to Pico-ROS 3519af8 and the zenoh-pico 1.9.0 it bundles. fetch.sh and Bazel apply it.
+(Bazel needs the "diff --git" lines: without them it applies every change to the last file.)
+1. picoros: a service may receive the raw query (raw_handler) and answer it later. Needed for an action's get_result.
+2. picoros: builds without threads; picoros_session() gives the session to our own read / keep-alive loop.
+3. zenoh-pico codec.c: two reads in one expression had no defined order. On x86 the packet size came out byte-swapped.
+4. zenoh-pico serial MTU 1500 -> 512: our own packets need a smaller buffer. The router may still send 1500.
+5. zenoh-pico manager.c: a value was used without being set. It has no effect, but it stopped the memory-checked PC build.
+
+diff --git a/src/picoros.c b/src/picoros.c
+--- a/src/picoros.c
++++ b/src/picoros.c
+@@ -343,6 +343,7 @@
+     }
+     _PR_LOG("Zenoh setup finished!\r\n");
+ 
++#if Z_FEATURE_MULTI_THREAD == 1
+     // Start read and lease tasks for zenoh-pico
+     if((res = zp_start_read_task(z_session_loan_mut(&s_wrapper), NULL)) != Z_OK
+     || (res = zp_start_lease_task(z_session_loan_mut(&s_wrapper), NULL)) != Z_OK
+@@ -351,6 +352,7 @@
+         _PR_LOG("Failed to start read/lease tasks! Error:%d\n", res);
+         return PICOROS_ERROR;
+     }
++#endif
+     #if Z_FEATURE_MULTI_THREAD == 0
+         ifx->last_keepalive_time = z_clock_now();
+     #endif
+@@ -384,10 +386,16 @@
+ }
+ #endif
+ 
++#if Z_FEATURE_MULTI_THREAD == 1
+ bool picoros_interface_is_up(void) {
+     return ( zp_read_task_is_running(z_session_loan(&s_wrapper))
+     || zp_lease_task_is_running(z_session_loan(&s_wrapper)) );
+ }
++#else
++bool picoros_interface_is_up(void) { return !z_session_is_closed(z_session_loan(&s_wrapper)); }
++#endif
++
++const z_loaned_session_t *picoros_session(void) { return z_session_loan(&s_wrapper); }
+ 
+ void picoros_interface_close(void) {
+     z_close(z_session_loan_mut(&s_wrapper), NULL);
+@@ -563,7 +571,7 @@
+     options.complete = true; // needed for rmw_zenoh
+ 
+     z_owned_closure_query_t callback;
+-    z_closure_query(&callback, queriable_data_handler, queriable_drop_handler, srv);
++    z_closure_query(&callback, srv->raw_handler ? srv->raw_handler : queriable_data_handler, queriable_drop_handler, srv);
+     if ((res = z_declare_queryable(z_session_loan(&s_wrapper), &srv->zqable, z_view_keyexpr_loan(&ke),
+                                    z_closure_query_move(&callback), &options)) != Z_OK) {
+         _PR_LOG("Unable to declare service! Error:%d\n", res);
+diff --git a/src/picoros.h b/src/picoros.h
+--- a/src/picoros.h
++++ b/src/picoros.h
+@@ -130,6 +130,7 @@
+     rmw_attachment_t         attachment;     /**< RMW attachment data */
+     void*                    user_data;      /**< User data, not used by picoros */
+     picoros_srv_server_cb_t  user_callback;  /**< User callback for service handling */
++    void (*raw_handler)(z_loaned_query_t *query, void *server); /**< If set, gets the query itself and may answer later */
+     z_owned_liveliness_token_t lv_token;     /**< Liveliness token for service discovery */
+ } picoros_srv_server_t;
+ 
+@@ -305,6 +306,9 @@
+  */
+ bool picoros_interface_is_up(void);
+ 
++/** The Zenoh session, for a caller that runs its own read / keep-alive loop. */
++const z_loaned_session_t *picoros_session(void);
++
+ /**
+  * @brief Close the network interface
+  * @ingroup interface
+diff --git a/thirdparty/zenoh-pico/include/zenoh-pico/link/transport/serial_protocol.h b/thirdparty/zenoh-pico/include/zenoh-pico/link/transport/serial_protocol.h
+--- a/thirdparty/zenoh-pico/include/zenoh-pico/link/transport/serial_protocol.h
++++ b/thirdparty/zenoh-pico/include/zenoh-pico/link/transport/serial_protocol.h
+@@ -28,7 +28,7 @@
+ 
+ #if Z_FEATURE_LINK_SERIAL == 1
+ 
+-#define _Z_SERIAL_MTU_SIZE 1500
++#define _Z_SERIAL_MTU_SIZE 512  // largest packet WE send; bigger messages are split. The router may still send 1500
+ #define _Z_SERIAL_MFS_SIZE _Z_SERIAL_MTU_SIZE + 1 + 2 + 4  // MTU + Header + Serial Len + Serial CRC32
+ #define _Z_SERIAL_MAX_COBS_BUF_SIZE \
+     1516  // Max On-the-wire length for an MFS/MTU of 1510/1500 (MFS + Overhead Byte (OHB) + End of packet (EOP))
+diff --git a/thirdparty/zenoh-pico/src/protocol/codec.c b/thirdparty/zenoh-pico/src/protocol/codec.c
+--- a/thirdparty/zenoh-pico/src/protocol/codec.c
++++ b/thirdparty/zenoh-pico/src/protocol/codec.c
+@@ -89,7 +89,9 @@
+         _Z_WARN("Not enough bytes to read");
+         _Z_ERROR_RETURN(_Z_ERR_MESSAGE_DESERIALIZATION_FAILED);
+     }
+-    *u16 = _z_zbuf_read(zbf) + (uint16_t)(_z_zbuf_read(zbf) << 8);
++    /* two statements: C leaves the order of two reads in one expression unspecified */
++    uint16_t lo = _z_zbuf_read(zbf);
++    *u16 = (uint16_t)(lo | (uint16_t)(_z_zbuf_read(zbf) << 8));
+     _z_host_u16_from_le_u16(u16);
+     return _Z_RES_OK;
+ }
+diff --git a/thirdparty/zenoh-pico/src/transport/manager.c b/thirdparty/zenoh-pico/src/transport/manager.c
+--- a/thirdparty/zenoh-pico/src/transport/manager.c
++++ b/thirdparty/zenoh-pico/src/transport/manager.c
+@@ -83,7 +83,7 @@
+     switch (zl->_cap._transport) {
+         // Unicast transport
+         case Z_LINK_CAP_TRANSPORT_UNICAST: {
+-            _z_transport_unicast_establish_param_t tp_param;
++            _z_transport_unicast_establish_param_t tp_param = {0};
+             ret = _z_unicast_open_client(&tp_param, zl, local_zid);
+             if (ret != _Z_RES_OK) {
+                 _z_link_free(&zl);

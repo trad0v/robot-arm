@@ -1,0 +1,383 @@
+# Build plan: a robot arm controller in C that takes "pick X from (x, y, z)" from ROS 2
+
+The arm gets one command over ROS 2, such as "pick the bolt at (0.25, 0.05, 0.02)", and does the rest itself: motion, grip, checks, and safe behaviour when the cable comes out. It works like an octopus: a central computer gives the task, and the arm has its own know-how.
+
+**State on 26 December 2026.** A working version exists. It passes all its tests on emulated boards (Cortex-M3, M4F and M33, and an STM32F405) against real ROS 2 Jazzy. **No real board, servo or arm has been used yet.** Section 10 lists what that leaves open.
+
+## 1. How to use this plan
+
+Give it to any AI model or engineer. There are two forms with the same content: the project folder, and one Markdown file that has this plan followed by every source file. To unpack the single file into an empty folder, run this there:
+
+```bash
+python3 -c "
+import os, re, sys
+plan, files = open(sys.argv[1], encoding='utf-8').read().split('\n\n# Appendix: all source files\n')
+open('PLAN.md', 'w', encoding='utf-8').write(plan + '\n')
+for path, text in re.findall(r'^### \x60([^\x60\n]+)\x60\n\n\x60{4}\w*\n(.*?)^\x60{4}$', files, re.S | re.M):
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    open(path, 'w', encoding='utf-8').write(text)
+" /path/to/arm-os-plan.md
+```
+
+A prompt to give with it:
+
+> Here is a build plan with its source code. Set the project up and make the tests of section 6 pass before you change anything. Then do milestone M1 (or the one I name). Follow the rules in section 1. If a test that passed before now fails, stop and fix that first. Tell me plainly what you could not test.
+
+**Rules for whoever builds this**
+
+1. `core/` and `arm/` never include anything from ROS or Zenoh. The Bazel build enforces it.
+2. Every topic has one writer. Publish with a pointer; the topic copies the message. Never store a pointer you were given.
+3. Tasks never wait. No delays, printing, memory allocation or link access in a task. Anything slow belongs in the background loop.
+4. Only the ROS link allocates memory, and only from its own fixed pool.
+5. New behaviour comes with a test: what the arm does in `test/arm_test.c` (runs in under a second), what ROS sees in `test/acceptance.py` (real ROS 2).
+6. After every change run `make -j4`, `make -j4 -O check` and `make -j4 -O acceptance`.
+7. Do not tidy away the odd-looking lines listed in section 8. Each one is there for a reason that is easy to miss.
+
+## 2. Decisions and reasons
+
+| Question | Choice | Reason |
+|---|---|---|
+| Language | C11 | Few language features are needed, and the chip code and the Zenoh library are C anyway. The main thing C++ would have added is catching a wrong message type. The typed topics below do that in C: a wrong type is a compile error. |
+| Operating system | None. About 110 lines of C replace FreeRTOS | The chip's interrupt controller already is a priority scheduler. A task is an interrupt that runs to completion, so there are no context switches, no locks, and only one stack to size. It costs 300 bytes of flash and 12 bytes of RAM. |
+| Messages between tasks | Typed topics that keep the newest value | Passing a pointer to the sender's stack looks cheaper, but the memory is reused as soon as the sender returns. Under stress, 46,145 of 60,000 reads were corrupted that way, and 0 with a topic. A topic costs 17 instructions to publish and 13 to 23 to read. |
+| Link to ROS 2 | Zenoh (Pico-ROS with zenoh-pico), not DDS | ROS 2 has an official Zenoh middleware, `rmw_zenoh`. The arm appears as a normal ROS 2 node, and the PC needs only the router that `rmw_zenoh` uses anyway. |
+| Type of the pick command | A ROS 2 action | A pick takes seconds, can fail, reports progress, and must be cancellable. A topic gives no answer, and a service has no progress and no cancel. |
+| Where the picking logic runs | On the arm | Only about one command per second crosses the link, so its delay hardly matters, and the arm can finish a pick with the cable unplugged. |
+| If the link drops in mid-pick | The arm finishes the pick | Decided by the arm's owner. The arm has everything it needs for the pick, and ROS can fetch the result once the link is back. |
+| Chip | STM32H5 or F4 for the arm | An F103 runs it too, even the small F103C8 (64 KB flash, 20 KB RAM), but with only 2 KB of RAM and 5 KB of flash to spare. That is too tight to grow. |
+| Name | Not "pico-ros" | Pico-ROS is an existing library, and this project uses it. |
+
+## 3. Architecture
+
+Four layers, each allowed to know only the ones to its left: `core/` (tasks and topics) → `arm/` (know-how) → `ros/` (translation to ROS 2) → `app/` (puts them together). `core/`, `port/` and `boards/` know nothing about arms, so another robot, such as a drone, would replace `arm/`, `ros/` and the task list in `app/`.
+
+```mermaid
+flowchart LR
+  subgraph PC["Central computer, ROS 2"]
+    task["Task logic: which object, where, in what order"]
+    router["rmw_zenohd router"]
+  end
+  subgraph ARM["Arm, STM32"]
+    ros["ROS link (background loop)"]
+    pick["pick_task, every 10 ms"]
+    servo["servo_task, every 1 ms"]
+    hw["servos and gripper"]
+  end
+  task <-->|"/arm/pick action"| router
+  router <-->|"serial, 921600 baud"| ros
+  ros -->|"pick_cmd, pick_cancel"| pick
+  pick -->|"pick_status"| ros
+  pick -->|"joint_target"| servo
+  servo -->|"joint_state"| pick
+  servo <--> hw
+```
+
+| Central computer decides | Arm decides |
+|---|---|
+| Which object, and in what order | How to pick: open, rise, cross, descend, grip, check, lift |
+| Where it is, in the arm's base frame (camera to arm transform) | Joint angles, path and speed |
+| Whether to try again, or do something else | How far to open and how hard to squeeze, from the object's name |
+| Obstacles: the arm knows of none | When a pick has failed: empty grip, lost object, blocked joint |
+
+| Runs | When | Priority | Work per run, in instructions (M3 / M4F) |
+|---|---|---|---|
+| `SysTick_Handler` | every 1 ms | 0, most urgent | short: wakes the tasks that are due |
+| serial receive interrupt | every byte | 1 | short: stores one byte |
+| `servo_task` | every 1 ms | 2 | 588 / 352, plus your servo driver |
+| `pick_task` | every 10 ms | 3 | about 24,000 / 1,700 |
+| `main()`, the ROS link | all remaining time | background | can never delay the tasks above |
+
+**When the link drops**, the arm finishes the current pick. This is decided, so do not add a stop; `test/acceptance.py` pulls the cable in mid-pick and checks it. Afterwards the arm holds still, because no new command can arrive until the link is back. The result of that pick can still be fetched then.
+
+An emergency stop is a separate matter. It must cut servo power in hardware.
+
+## 4. C interfaces
+
+**Tasks and topics** (`core/rt.h`) are the whole OS interface:
+
+```c
+/* battery.h */
+#include "rt.h"
+typedef struct { float volts, amps; } battery_t;
+TOPIC(battery, battery_t)                    /* makes battery_publish(), battery_read() and battery_count() */
+void battery_task(void);
+
+/* battery.c */
+TOPIC_STORAGE(battery);                      /* in exactly one .c file */
+void battery_task(void) {
+    battery_t now = { 12.1f, 0.8f };         /* lives on this task's stack ... */
+    battery_publish(&now);                   /* ... and the topic copies it, so that is fine */
+}
+
+/* app/main.c: function, unused interrupt line, priority (0 = most urgent), period in ms (0 = only on rt_wake) */
+static const rt_task_t tasks[] = { { battery_task, 22, 4, 100 } };
+
+/* any reader */
+battery_t b;
+if (battery_read(&b)) { /* false until the first publish */ }
+```
+
+**The other headers**
+
+| Header | Offers | Notes |
+|---|---|---|
+| `arm/arm.h` | `pick_plan()`, `arm_ik()`, `arm_fk()`, the two tasks, five topics | Metres and radians, in the arm's base frame. `pick_plan()` turns an object name and a position into a job, or returns false if it cannot be done |
+| `ros/pick_action.h` | `pick_action_start()`, `pick_action_spin()` | Background only. When spin returns false the link is lost: call start again |
+| `boards/board.h` | serial port, random numbers, log text, stop | Every board file implements it |
+| `port/port.h` | memory pool, received bytes | The board's receive interrupt calls `port_rx_byte()` |
+
+**For a real arm you write two functions**, called every millisecond from `servo_task`. Both must return at once:
+
+```c
+void board_servo_read(joint_state_t *now);   /* joint angles, gripper opening, gripper force */
+void board_servo_write(const joints_t *cmd); /* already limited to 2 rad/s and 0.2 m/s */
+```
+
+## 5. What ROS 2 sees
+
+One action server, `/arm/pick`, of type `arm_msgs/action/Pick`:
+
+```
+string object                  # selects a grip preset the arm knows, e.g. "cup"
+geometry_msgs/Point position   # metres, in the arm's base frame
+---
+bool success
+string message
+---
+string phase                   # approach, descend, grip, lift
+float32 progress               # 0..1
+```
+
+| Situation | What the ROS client gets |
+|---|---|
+| Out of reach, not a number, object name over 31 characters, or already busy | Goal rejected at once |
+| Picked | `SUCCEEDED`, "holding object" |
+| Nothing there | `ABORTED`, "gripper closed on nothing" |
+| Object lost while lifting | `ABORTED`, "object slipped" |
+| A joint is blocked for 15 s | `ABORTED`, "timed out" |
+| The way there crosses the edge of the workspace | `ABORTED`, "path leaves the workspace" |
+| Cancel | `CANCELED`. The arm stops where it is and keeps hold of what it holds |
+| Cable out in mid-pick | The arm disappears from ROS after 2 s. Once it is visible again, ask for the result again and you get it. A request sent while the arm is away is never answered |
+| Arm reset in mid-pick | The result comes back as "unknown goal" |
+
+**Start the router** on the PC with the serial port and a short lease. The lease makes both sides notice a dead cable within seconds; the ROS default is a minute.
+
+```bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/[::]:7447","serial//dev/ttyACM0#baudrate=921600"];transport/link/tx/lease=2000' \
+  ros2 run rmw_zenoh_cpp rmw_zenohd
+```
+
+Then, in another terminal:
+
+```bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, position: {x: 0.25, y: 0.05, z: 0.02}}'
+```
+
+**Wire format, for work on `ros/`**
+
+- An action is three services and two topics: `_action/send_goal`, `_action/cancel_goal`, `_action/get_result`, `_action/feedback`, `_action/status`. All five must exist, or ROS clients wait for ever.
+- Each has the Zenoh key `<domain>/<name>/<type>_/RIHS01_<hash>`, for example `0/arm/pick/_action/send_goal/arm_msgs::action::dds_::Pick_SendGoal_/RIHS01_9452…`. Pico-ROS adds the trailing `_` and `RIHS01_`. It puts the node name in front of service names, but not in front of topic names.
+- A payload is CDR: the four bytes `00 01 00 00`, then the fields in little-endian order. Each number is aligned to its own size, **counted from after those four bytes**. A string is a 32-bit length that includes the final zero, then the characters and the zero.
+- A reply repeats the sequence number and client id from the request's 33-byte attachment (`answer()` does it), or ROS drops the reply.
+- `get_result` is answered when the pick ends, not when it is asked. Keep the query, answer it later, then drop it; dropping tells the client that the answer is complete.
+- The arm does not know ROS time. Ignore the source time stamp that ROS shows for its messages.
+
+**To add a message, service or action**
+
+1. A type of your own: add the `.msg`, `.srv` or `.action` file to `ros_ws/src/arm_msgs`, list it in `CMakeLists.txt`, and run `colcon build`. Standard types are already there.
+2. Print its type hashes. A standard type has its file in `/opt/ros/jazzy/share`, for example `sensor_msgs/msg/JointState.json`. An action needs the hashes of `_SendGoal`, `_GetResult` and `_FeedbackMessage`:
+   ```bash
+   python3 -c "import json,sys; [print(h['type_name'], h['hash_string']) for h in json.load(open(sys.argv[1]))['type_hashes']]" \
+     ros_ws/install/arm_msgs/share/arm_msgs/action/Pick.json
+   ```
+3. In `pick_action_start()`, clear its variable like the others and declare it: a topic with `advertise()`, a service with `serve()`. Type names look like `sensor_msgs::msg::dds_::JointState`.
+4. Write the bytes with the `ucdr_…` calls as in `ros/pick_action.c`, and compare them with what ROS itself produces: `rclpy.serialization.serialize_message(msg).hex(' ')`. The shared `buf` holds 192 bytes; enlarge it if your message needs more.
+5. Make the memory pool (`PORT_POOL_BYTES` in `port/port.c`, for `m3` in the `Makefile` and `BUILD.bazel`) bigger by what you add: 0.9 KB for a publisher, about 1.2 KB for a service, 5.3 KB for an action server. If it runs out, the link starts again and the arm carries on, but ROS loses that request.
+6. Extend `test/acceptance.py`.
+
+## 6. Files, build and tests
+
+```
+core/        rt.h rt.c               tasks and topics
+arm/         arm.h arm.c             kinematics, motion, the pick sequence, object presets
+ros/         pick_action.h .c        the ROS 2 action server
+port/        port.h port.c           memory pool, serial framing and clock for zenoh-pico
+             make_config.py          writes the two zenoh-pico configuration headers
+app/         main.c                  task table and background loop
+boards/      board.h startup.h ...   mps2 (emulated M3, M4F, M33), stm32f405, pc
+test/        arm_test.c              the arm logic on a PC, with simulated servos (sim.c)
+             frame_test.c            serial framing against zenoh-pico's own
+             stress.c fasttick.c     topics under constant interruption
+             speed.c                 instruction counts
+             rig.py cable.py         emulated board, pluggable cable, ROS 2 router
+             acceptance.py           23 checks through the normal ROS 2 action client
+third_party/  fetch.sh changes.patch  Pico-ROS 3519af8 with zenoh-pico 1.9.0 and Micro-CDR, plus our changes
+ros_ws/      src/arm_msgs            the Pick action
+tools/       export_plan.py          writes the single-file form of this plan (add new files to its list)
+```
+
+**You need** (versions used): Linux, `arm-none-eabi-gcc` 13.2.1 with newlib, GCC, QEMU 8.2.2, Python 3, GNU make, git, patch. For the ROS tests also ROS 2 Jazzy with `rmw_zenoh_cpp`, the `ros2 action` command and colcon. On Ubuntu 24.04:
+
+```bash
+sudo apt install build-essential git patch python3 gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+sudo apt install ros-jazzy-ros-base ros-jazzy-rmw-zenoh-cpp ros-jazzy-ros2action python3-colcon-common-extensions   # after adding the ROS 2 apt source
+```
+
+**Build and test**
+
+```bash
+make fetch                                  # once: downloads the libraries and applies our changes
+make -j4                                    # five builds, see below
+make -j4 -O check                           # a few seconds, no ROS needed
+source /opt/ros/jazzy/setup.bash
+(cd ros_ws && colcon build)
+source ros_ws/install/setup.bash
+make -j4 -O acceptance                      # half a minute, against real ROS 2 (if python3 is not 3.12, add ROS_PYTHON=/usr/bin/python3.12)
+python3 test/rig.py m3                      # an emulated arm to play with; it prints the commands to type
+```
+
+| Build | Processor | Memory limits it is held to |
+|---|---|---|
+| `m3` | Cortex-M3 | STM32F103C8: 64 KB flash, 20 KB RAM. Only link-time optimisation (`-flto`) makes it fit. Its memory pool is 11 KB, the others have 12 |
+| `m4f` | Cortex-M4F | STM32F103CB: 128 KB flash, 20 KB RAM |
+| `m33` | Cortex-M33 | STM32H503: 128 KB flash, 32 KB RAM |
+| `f405` | STM32F405 with its own serial port | its own: 1 MB flash, 128 KB RAM |
+| `pc` | your computer | none. Runs as a Linux program with memory-error checking on; use it with `gdb` when something misbehaves |
+
+Run `acceptance` on an otherwise idle computer. Under load the emulated boards lose clock ticks, and goals take longer to answer.
+
+**Bazel** builds the same firmware and downloads the compiler itself: `bazel build --config=m33 //:arm.elf` (or `m3`, `m4f`, `f405`). To run the ROS tests on that binary: `ARM_ELF=bazel-bin/arm.elf python3 test/acceptance.py m33`.
+
+## 7. Milestones
+
+Do them in order. Each has a test that passes or fails; do not start the next one before it passes.
+
+### M0. Reproduce the starting point (no hardware)
+
+Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (115 checks).
+
+### M1. A real board, still with the simulated arm
+
+This proves the chip, the clock and the ROS link before anything can move.
+
+- Copy `boards/stm32f405` to a folder for your board. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
+- Check that the interrupt lines in `app/main.c` (20 and 21) are not used by anything else on your chip.
+- Add a watchdog that only `servo_task` feeds, so a hung control loop resets the chip.
+- Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset.
+
+**Done when** a pin toggled in `servo_task` shows 1 ms on an oscilloscope while ROS commands arrive, all acceptance checks pass over the real cable, and the arm is visible in ROS again after each of 20 cable pulls and 20 resets.
+
+### M2. Real servos
+
+- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`).
+- Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
+- Put joint limits, directions and zero offsets in that file. Measure your arm and set the lengths at the top of `arm/arm.c`. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; `test/arm_test.c` checks that the two agree.
+- If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it.
+- Hobby servos driven by pulses report no position. Return the last command instead, and expect a jump at power-up.
+
+**Done when** switching on does not move the arm, the emergency stop works with the processor halted, every joint follows a slow ±10° sweep within 2°, and the hand reaches 10 marked points within 5 mm.
+
+### M3. Real picks
+
+- Fill `grip_force` from the gripper's motor current, its load reading or a sensor. Without it the arm cannot tell a grip from an empty hand.
+- Set the opening and force for your objects in `presets[]`. If the servos cannot hold 3 mm, widen the arrival tolerance in `pick_task`. Then raise the speed step by step.
+
+**Done when**, commanded from ROS, 18 of 20 picks from 5 marked spots succeed, 5 of 5 picks of an empty spot report "gripper closed on nothing", and a pick with the cable pulled half-way still finishes.
+
+### M4. The central computer
+
+- Let the arm publish `/joint_states` (`sensor_msgs/msg/JointState`) at 50 Hz from the background loop, so that RViz and TF show it. A trial in emulation showed:
+  - Its hash is `a13ee3a330e346c9d87b5aa18d24e11690752bd33a0350f11c5882bc9179260e`. Five names, the gripper opening in metres, the grip force in newtons as its `effort`, NaN for efforts that are not measured.
+  - The arm sends the time stamp as zero. A small node on the PC sets it on arrival, a few milliseconds late, and republishes for `robot_state_publisher`, which needs a valid stamp for TF.
+  - It takes 11.5 KB/s of the cable, whether or not anyone listens. That is an eighth of 921600 baud but all of 115200 baud, where goal answers slowed from 40 ms to between 250 and 800.
+  - It takes 0.9 KB of the memory pool, so make the pool 1 KB bigger. That still fits an F103.
+- Write the ROS 2 node that takes an object's position from the camera, converts it to the arm's base frame with tf2, sends the goal, and retries at most twice.
+- Add a launch file that starts the router with the settings of section 5.
+
+**Done when** RViz moves in step with the real arm, and "pick the cup" from a camera detection works 9 times out of 10.
+
+### M5. More skills
+
+- Start with `place`. Until it exists, a new pick drops whatever the hand holds, because its first step opens the gripper.
+- A skill is a function in `arm/` with its own command and status topics, tests in `test/arm_test.c`, and an action in `ros/`.
+- Each further action server costs about 6 KB of RAM (5.3 KB from the pool, 0.6 KB fixed), so raise `PORT_POOL_BYTES`. On an F103 that does not fit; there, use one action with a skill name in the goal.
+
+**Done when** "pick, place there, pick the next" runs 20 times in a row without a person.
+
+### Later, if needed
+
+Generate the message code from `.msg` files instead of writing it by hand. Use Ethernet on an STM32H563 instead of serial. Move the servo loops to one small board per joint.
+
+## 8. Known traps
+
+Almost all of these cost a failure during development. The code already handles them; this is why it looks the way it does.
+
+| Symptom | Cause | What the code does |
+|---|---|---|
+| The router ignores every serial packet | Zenoh's serial checksum is not the usual CRC-32. It uses the constant 0x04C11DB7 with right shifts, so CRC hardware and standard libraries give other values | Own table in `port/port.c` |
+| Router log: "Recv buffer is too small" | The ROS router refuses a serial link with packets under 1500 bytes | `BATCH_UNICAST_SIZE` is 1500 and the receive buffer 2048. Our own serial framing needs no packet buffers; the library's needs about four of 1.5 KB |
+| Connecting never returns | `_ZP_EXECUTOR_MAX_NUM_FUTURES` differs from `Z_RUNTIME_MAX_TASKS` | Both are 8 |
+| The link starts again and again, and the board log says the memory pool is full | Too little memory, for example after adding a publisher. zenoh-pico does not survive a failed allocation everywhere: goals went unanswered or the board crashed | `z_malloc()` never returns NULL. It jumps back to `main()`, which starts the link again with an empty pool; the tasks carry on. Raise `PORT_POOL_BYTES` |
+| Messages cross the cable although nobody listens | `INTEREST` is switched off in `port/make_config.py`. It would prevent that, but takes 7 KB of flash and 1.4 KB of the memory pool | Off on purpose. Switch it on for a chip with room to spare |
+| Undefined `_sbrk` or a missing handler with `-flto` | Link-time optimisation drops functions that only the C library or the hardware calls | Mark them `__attribute__((used))` |
+| Odd failures after a change of settings | A zenoh-pico setting missing from the template silently becomes 0 | `make_config.py` stops at any setting it does not know |
+| On a PC build the arm is visible, but goals are never answered | zenoh-pico reads two bytes in one C expression, and the compiler may swap them | Patched in `third_party/changes.patch` |
+| The arm vanishes from ROS when nothing is happening | Pico-ROS's own loop sends a sign of life only when a message arrives | Own loop, `service_link()` |
+| A pulled cable goes unnoticed for a minute | The router's default lease is 60 s | Start the router with `lease=2000` |
+| Crash after reconnecting | The memory pool is emptied for each new connection, so old Zenoh handles point into nowhere | `pick_action_start()` clears and declares everything again |
+| Fault with CFSR 00080000 | A float was used before the floating-point unit was on | `Reset_Handler` switches it on first |
+| Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only in `EMULATED` builds |
+| `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |
+| Serial bytes lost (seen coming, not suffered) | A task has the same priority as the serial interrupt, or a higher one | Priority 1 is kept for the serial interrupt |
+| The arm leaps on some paths | Above the base, behind the base, and at full stretch a small step of the hand needs a large joint move | `arm_ik()` refuses those places, and the path waits for a joint that falls behind |
+| ROS over TCP answers in 42 ms instead of 0.6 ms | Small packets are held back (Nagle's algorithm) | If you move to Ethernet, set `Z_FEATURE_TCP_NODELAY` to 1 |
+| Bazel applies the patch to the wrong file | It needs a `diff --git` line before each file | Keep those lines in `changes.patch` |
+| Bazel 9.0 cannot load the Arm compiler package | `toolchains_arm_gnu` 1.1.0 predates it | `.bazelversion` pins 8.7.0 |
+| `import rclpy` fails | ROS 2 Jazzy needs Python 3.12 | `make acceptance ROS_PYTHON=/usr/bin/python3.12` |
+
+## 9. Measured numbers
+
+All from emulation. The emulator counts instructions, not clock cycles, so real chips will differ.
+
+| What | Result |
+|---|---|
+| OS core (`core/rt.c`, Cortex-M3) | 300 bytes flash, 12 bytes RAM |
+| Whole firmware, with simulator and log text | 60 KB flash on M3 with link-time optimisation, 68 to 69 KB on the others without |
+| RAM on an F103 | about 18,500 of 20,480 bytes: 15,388 fixed (11,264 of them the ROS memory pool) and up to 3,100 of stack |
+| ROS memory pool in use | up to 10,504 bytes in normal work, 11,880 when flooded with the longest messages |
+| Publish / read a 20-byte topic | 17 / 23 instructions on M3, 17 / 13 on M4F |
+| Joint angles for a position (`arm_ik`) | 7,375 instructions on M3, 535 on M4F |
+| ROS goal answered, 921600 baud | median 13 ms on M3, 15 ms on M33 |
+| ROS goal answered, 115200 baud | median 40 ms |
+| Cable pulled | ROS notices after 2.0 s; the arm finishes its pick |
+| Cable back in / board reset | in contact again after about 1 s / 0.4 s |
+| Topics under stress, 60,000 reads | typed topic 0 corrupted, plain shared variable 4,953, pointer to the sender's stack 46,145 |
+| Serial framing, 40,000 random packets each way | 0 wrong, and all 40,000 damaged packets rejected |
+| Memory requests of the link failing at random, 84 times | the link started again each time, no crash, and every accepted pick finished |
+| Arm logic, 1,500 random picks | all ended with a clear result; no joint target moved more than 0.08 rad in 10 ms |
+| Five minutes of non-stop commands (219 goals) | all answered correctly, link never lost, memory use did not grow |
+
+## 10. Not tested yet
+
+- **Real chips.** Clock and pin set-up do not exist for the F405 board file (it refuses to build without `EMULATED`), and no STM32H5 board file has been written. The M3 and M33 results are for the processor cores and memory sizes of an STM32F103C8 and an STM32H503, not for their serial ports, clocks and other peripherals.
+- **Real servos, gripper and grip sensing.** Link lengths, speeds, openings and forces are example values.
+- **Electrical noise, long cables, and runs longer than five minutes.**
+- **ROS 2 versions other than Jazzy.**
+
+## 11. Open questions
+
+Use the default until the owner of the arm answers.
+
+| Question | Default |
+|---|---|
+| How many joints, what lengths, which servos (pulse, serial bus, CAN)? | Four joints and a gripper with example lengths; servo driver not written |
+| How does the gripper feel an object: motor current, sensor, nothing? | A force value arrives with the joint state |
+| Which board? | An STM32H5 Nucleo board |
+| Serial cable or Ethernet to the PC? | Serial at 921600 baud |
+| Who converts camera positions to the arm's base frame? | The central computer |
+
+## Licences
+
+`make fetch` and Bazel download the libraries; they are not included here. Pico-ROS is BSD-3-Clause, zenoh-pico is Apache-2.0 or EPL-2.0, Micro-CDR is Apache-2.0. `changes.patch` quotes a few lines of the first two.

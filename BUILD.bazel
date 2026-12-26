@@ -1,0 +1,80 @@
+# One library per layer. A layer can only include what it lists in deps, so //:arm cannot start to depend on ROS.
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+COPTS = ["-std=gnu11", "-Wall", "-Wextra", "-Wno-override-init", "-Werror=incompatible-pointer-types", "-Werror=implicit-function-declaration"]
+
+cc_library(name = "core", srcs = ["core/rt.c"], hdrs = ["core/rt.h"], copts = COPTS, includes = ["core"])
+
+cc_library(name = "arm", srcs = ["arm/arm.c"], hdrs = ["arm/arm.h"], copts = COPTS, includes = ["arm"], linkopts = ["-lm"], deps = [":core"])
+
+cc_library(name = "sim", srcs = ["test/sim.c"], copts = COPTS, alwayslink = True, deps = [":arm"])
+
+cc_library(
+    name = "ros",
+    srcs = ["ros/pick_action.c"],
+    hdrs = ["ros/pick_action.h"],
+    copts = COPTS,
+    includes = ["ros"],
+    deps = [":arm", ":port", "@pico_ros"],
+)
+
+cc_library(
+    name = "port",
+    srcs = ["port/port.c"],
+    hdrs = ["port/port.h"],
+    alwayslink = True,
+    copts = COPTS,
+    includes = ["port"],
+    local_defines = select({"//platforms:is_m3": ["PORT_POOL_BYTES=11264u"], "//conditions:default": []}),   # an F103 has little RAM
+    deps = [":board_header", ":core", "@pico_ros//:headers"],
+)
+
+genrule(
+    name = "make_config",
+    srcs = ["@pico_ros//:thirdparty/zenoh-pico/include/zenoh-pico/config.h.in"],
+    outs = ["port/zenoh-pico/config.h", "port/zenoh_generic_config.h"],
+    cmd = "python3 $(location port/make_config.py) $$(dirname $<)/../.. $(RULEDIR)/port",
+    tools = ["port/make_config.py"],
+)
+
+cc_library(
+    name = "zenoh_config",
+    hdrs = ["port/zenoh_generic_platform.h", ":make_config"],
+    # _ZP_EXECUTOR_MAX_NUM_FUTURES must equal Z_RUNTIME_MAX_TASKS in port/zenoh_generic_config.h, or connecting never returns
+    defines = ["ZENOH_GENERIC", "ZENOH_LOG_LEVEL=0", "_ZP_EXECUTOR_MAX_NUM_FUTURES=8", "NDEBUG"],
+    includes = ["port"],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(name = "board_header", hdrs = ["boards/board.h"], includes = ["boards"])
+
+SETTINGS = {
+    "m3": ["CPU_HZ=25000000u"],
+    "m4f": ["CPU_HZ=25000000u"],
+    "m33": ["CPU_HZ=20000000u", "UART1_BASE=0x50201000u", "UART1_IRQ=35"],
+    "f405": ["CPU_HZ=168000000u"],
+}
+
+MEMORY = {
+    "m3": "boards/mps2/f103c8.ld",
+    "m4f": "boards/mps2/f103cb.ld",
+    "m33": "boards/mps2/h503.ld",
+    "f405": "boards/stm32f405/f405.ld",
+}
+
+cc_library(
+    name = "board",
+    srcs = ["boards/semihosting.h", "boards/startup.h"] + select({
+        "//platforms:is_f405": ["boards/stm32f405/board.c"],
+        "//conditions:default": ["boards/mps2/board.c"],
+    }),
+    additional_linker_inputs = ["boards/sections.ld"] + select({"//platforms:is_" + b: [f] for b, f in MEMORY.items()}),
+    alwayslink = True,
+    copts = COPTS,
+    defines = ["EMULATED"] + select({"//platforms:is_" + b: d for b, d in SETTINGS.items()}),
+    linkopts = select({"//platforms:is_" + b: ["-T$(location %s)" % f] for b, f in MEMORY.items()}) + ["-T$(location boards/sections.ld)"],
+    deps = [":board_header", ":core", ":port"],
+)
+
+cc_binary(name = "arm.elf", srcs = ["app/main.c"], copts = COPTS, deps = [":arm", ":board", ":core", ":port", ":ros", ":sim"])

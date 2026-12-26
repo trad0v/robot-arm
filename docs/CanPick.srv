@@ -1,0 +1,6 @@
+uint32 object_id
+---
+bool valid
+bool reachable
+bool graspable
+string reason

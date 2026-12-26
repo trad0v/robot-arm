@@ -1,0 +1,27 @@
+# One platform and one compiler set-up per board.
+load("@arm_none_eabi//toolchain:toolchain.bzl", "arm_none_eabi_toolchain")
+
+package(default_visibility = ["//visibility:public"])
+
+constraint_setting(name = "board")
+
+M4F = ["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"]
+
+CPU = {
+    "m3": ["-mcpu=cortex-m3"],
+    "m4f": M4F,
+    "m33": ["-mcpu=cortex-m33", "-mfpu=fpv5-sp-d16", "-mfloat-abi=hard"],
+    "f405": M4F,
+}
+
+[constraint_value(name = "is_" + name, constraint_setting = ":board") for name in CPU]
+
+[platform(name = name, constraint_values = [":is_" + name, "@platforms//os:none"]) for name in CPU]
+
+[arm_none_eabi_toolchain(
+    name = "gcc_" + name,
+    copts = cpu + ["-mthumb", "-Os", "-ffunction-sections", "-fdata-sections"],
+    linkopts = cpu + ["-mthumb", "--specs=nano.specs", "-nostartfiles", "-Wl,--gc-sections"],
+    target_compatible_with = [":is_" + name, "@platforms//os:none"],
+    version = "13.2.1",
+) for name, cpu in CPU.items()]

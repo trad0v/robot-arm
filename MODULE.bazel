@@ -1,0 +1,24 @@
+module(name = "arm_os")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.31")
+bazel_dep(name = "toolchains_arm_gnu", version = "1.1.0")  # does not load in Bazel 9.0, hence .bazelversion
+
+# Bazel downloads the Arm compiler itself; platforms/BUILD.bazel adds the flags for each CPU.
+arm_toolchain = use_extension("@toolchains_arm_gnu//:extensions.bzl", "arm_toolchain")
+arm_toolchain.arm_none_eabi(version = "13.2.1")
+use_repo(arm_toolchain, "arm_none_eabi")
+
+register_toolchains("//platforms:all")
+
+git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
+
+git_repository(
+    name = "pico_ros",
+    build_file = "//third_party:pico_ros.BUILD",
+    commit = "3519af8cae16d1289c3ff6e796dbb03f80d9531c",
+    init_submodules = True,
+    patch_args = ["-p1"],
+    patches = ["//third_party:changes.patch"],
+    remote = "https://github.com/Pico-ROS/Pico-ROS-software",
+)

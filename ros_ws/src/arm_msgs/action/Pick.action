@@ -1,0 +1,9 @@
+# "Pick <object> at <position>". The arm plans and controls the motion itself.
+string object                  # selects a grip preset the arm knows, e.g. "cup"
+geometry_msgs/Point position   # metres, in the arm's base frame
+---
+bool success
+string message
+---
+string phase                   # approach, descend, grip, lift
+float32 progress               # 0..1

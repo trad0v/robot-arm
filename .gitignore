@@ -1,0 +1,10 @@
+/build/
+/bazel-*
+/ros_ws/build/
+/ros_ws/log/
+/ros_ws/install/
+/third_party/pico-ros/
+/port/zenoh_generic_config.h
+/arm-os-plan.md
+__pycache__/
+*.pyc

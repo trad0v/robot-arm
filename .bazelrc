@@ -1,0 +1,5 @@
+# bazel build --config=m3 //:arm.elf     (or m4f, m33, f405)
+build:m3 --platforms=//platforms:m3 --copt=-flto=auto --copt=-ffat-lto-objects --linkopt=-flto=auto
+build:m4f --platforms=//platforms:m4f
+build:m33 --platforms=//platforms:m33
+build:f405 --platforms=//platforms:f405
