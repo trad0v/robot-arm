@@ -11,12 +11,13 @@ static const rt_task_t none[] = { { servo_task, 20, 2, 0 } };
 int main(void) {
     rt_start(none, 1, 25000000u); CSR = 0; RVR = 0xFFFFFFu; CVR = 0; CSR = 5u;   /* free-running, no interrupt */
     joints_t j = { .q = { 0.1f, 0.9f, -1.2f, -1.2f } }; joint_state_t st; vec3_t at = { 0.25f, 0.05f, 0.02f }; volatile float sink;
+    joint_target_t target = { .pose = j };
     COST("empty loop", 1000, );
-    COST("publish joint_target (20 B)", 1000, joint_target_publish(&j));
-    COST("read joint_target", 1000, joint_target_read(&j));
+    COST("publish joint_target", 1000, joint_target_publish(&target));
+    COST("read joint_target", 1000, joint_target_read(&target));
     COST("arm_fk", 200, sink = arm_fk(j.q).x);
     COST("arm_ik", 200, arm_ik(at, 0, &j));
-    joint_target_publish(&j); COST("servo_task + simulated servos", 200, servo_task());
+    target.pose = j; joint_target_publish(&target); COST("servo_task + simulated servos", 200, servo_task());
     COST("board_servo_write (sim only)", 200, board_servo_write(&j));
     pick_cmd_t c = { .id = 1, .at = at, .open_width = 0.05f, .force = 2.0f }; board_servo_read(&st); joint_state_publish(&st); pick_cmd_publish(&c);
     COST("pick_task", 40, pick_task());

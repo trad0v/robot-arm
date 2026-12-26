@@ -1,0 +1,9 @@
+# Companion contract. Read a snapshot without moving the arm.
+# IDs are nonzero. Discard stale or ambiguous observations.
+uint32 object_id
+---
+# If valid is false, report both other flags false and supply a reason.
+bool valid
+bool reachable
+bool graspable
+string reason

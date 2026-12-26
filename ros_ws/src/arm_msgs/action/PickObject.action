@@ -1,3 +1,4 @@
+# Companion contract. Reobserve the same nonzero track before dispatch.
 uint32 object_id
 ---
 uint8 SUCCESS=0
@@ -15,9 +16,11 @@ uint8 NO_APPROACH=11
 uint8 UNKNOWN_STATE=12
 uint8 result_code
 string message
+# UNKNOWN_STATE overrides both holding fields. Zero means no known ID.
 bool holding_object
 uint32 held_object_id
 ---
 string phase
 float32 progress
+# Newtons. Use NaN when force telemetry is unavailable.
 float32 grip_force

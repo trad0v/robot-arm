@@ -1,7 +1,7 @@
 # Autonomous tabletop arm • wrist sensing and pick by ID
 
 **Design revision • 26 December 2026**  
-This section defines the target design. It supersedes conflicting mechanical assumptions and future milestones in the baseline plan. Sections 1–11 in [PLAN.md](../PLAN.md) and the firmware sources describe the existing coordinate-based simulator. The new ROS interfaces and hardware drivers are planned.
+This section defines the target design. It supersedes conflicting mechanical assumptions and future milestones in the baseline plan. Sections 1–11 in [PLAN.md](../PLAN.md) and the firmware sources describe the existing coordinate-based simulator. The ROS package declares the companion interfaces. Their servers and the physical drivers remain planned.
 
 ## Mechanical integration
 
@@ -28,7 +28,7 @@ RGB front surface and depth window centers relative to (GX, yr, zg) are (10.9, 1
 3. Assign a numeric ID to each track. Maintain it across views. Retire ambiguous tracks and never transfer a lost ID to a different object. Persist a monotonic ID counter across restarts or require a fresh session before accepting IDs.
 4. Check reachability of the grasp point with calibrated joint limits. Separately check jaw opening and alignment, finger clearance, approach, descent and lift. Validate the swept volume against the table and other objects. A reachable object can still be impossible to pick.
 5. Inspect from a standoff before descending. The offset optics may lose sight of the grasp center close to contact. Measure the visibility limit with both jaws open and closed. Abort on ambiguous identity or excessive uncertainty. Use jaw travel and sustained force sensing to verify contact and retention.
-6. Regulate grip locally. The existing force threshold only triggers lifting. Do not treat a piezo contact transient as a sustained force measurement. Block additional picks while holding an object.
+6. Regulate grip locally. The existing force threshold only triggers lifting. Do not treat a piezo contact transient as a sustained force measurement. The simulator blocks new picks on a nonzero or invalid load reading. Physical hardware still needs validated occupancy sensing, including across resets.
 
 ## ROS 2 contract to implement
 
@@ -42,48 +42,19 @@ Run perception and the public actions on the arm's Linux companion. Keep the exi
 | /arm/pick_object | Action. Reobserve and revalidate the requested ID, then approach, close, verify and lift. |
 | /arm/place | Action. Place the held object at a specified support point in arm_base and verify release. |
 
-### Proposed CanPick.srv
+### Interface sources
 
-```text
-uint32 object_id
----
-bool valid
-bool reachable
-bool graspable
-string reason
-```
+- [CanPick.srv](../ros_ws/src/arm_msgs/srv/CanPick.srv) reports whether the observation is valid, the point is reachable and the grasp is feasible. The answer is advisory.
+- [PickObject.action](../ros_ws/src/arm_msgs/action/PickObject.action) accepts only the track number. Revalidate identity, clearance and current load immediately before dispatch.
+- [Pick.action](../ros_ws/src/arm_msgs/action/Pick.action) accepts a base-frame point and a known preset. Its feedback carries only phase and progress. Until separate force telemetry exists, the companion should send NaN for unavailable force.
 
-### Proposed PickObject.action
-
-```text
-uint32 object_id
----
-uint8 SUCCESS=0
-uint8 OBJECT_NOT_FOUND=1
-uint8 OUT_OF_REACH=2
-uint8 TOO_WIDE=3
-uint8 PATH_BLOCKED=4
-uint8 INVALID_ORIENTATION=5
-uint8 GRASP_FAILED=6
-uint8 OBJECT_SLIPPED=7
-uint8 SENSOR_ERROR=8
-uint8 ALREADY_HOLDING=9
-uint8 STALE_DETECTION=10
-uint8 NO_APPROACH=11
-uint8 UNKNOWN_STATE=12
-uint8 result_code
-string message
-bool holding_object
-uint32 held_object_id
----
-string phase
-float32 progress
-float32 grip_force
-```
+The first integration can use a fixed observation pose and stationary objects. Moving the wrist for a scan will require a motion interface and timestamped joint feedback. Until those exist, do not assume a live wrist transform. The STM32 executes the entire accepted trajectory locally. Any last visual correction must happen before dispatch.
 
 Reserve ID 0 for no known held object. Treat UNKNOWN_STATE as requiring reconciliation. Forward cancellation to the active controller and confirm the outcome. A disconnected STM32 may finish its accepted pick under the existing policy. Retrieve that goal's result and reconcile physical holding state before sending another command. Never retry blindly.
 
 ### First integration test
+
+Run once the companion servers exist.
 
 ```bash
 ros2 service call /arm/can_pick arm_msgs/srv/CanPick '{object_id: 32}'

@@ -2,7 +2,9 @@
 
 The arm gets one command over ROS 2, such as "pick the bolt at (0.25, 0.05, 0.02)", and does the rest itself: motion, grip, checks, and safe behaviour when the cable comes out. It works like an octopus: a central computer gives the task, and the arm has its own know-how.
 
-**State on 26 December 2026.** A working version exists. It passes all its tests on emulated boards (Cortex-M3, M4F and M33, and an STM32F405) against real ROS 2 Jazzy. **No real board, servo or arm has been used yet.** Section 10 lists what that leaves open.
+**Validation status.** The original baseline reported five emulated targets passing against ROS 2 Jazzy. The revised controller has been tested with simulated servos on the host. Repeat the embedded and ROS suites before hardware use. No physical arm has been validated.
+
+The simulator accepts only `bolt`, `cup` and `generic`. A successful grasp blocks further picks while a load is sensed. The test rig starts a fresh simulated scene between independent successful picks. No physical release command exists yet.
 
 ## 1. How to use this plan
 
@@ -76,10 +78,10 @@ flowchart LR
 |---|---|
 | Which object, and in what order | How to pick: open, rise, cross, descend, grip, check, lift |
 | Where it is, in the arm's base frame (camera to arm transform) | Joint angles, path and speed |
-| Whether to try again, or do something else | How far to open and how hard to squeeze, from the object's name |
+| Whether to try again, or do something else | Opening and lift threshold from an explicit preset |
 | Obstacles: the arm knows of none | When a pick has failed: empty grip, lost object, blocked joint |
 
-| Runs | When | Priority | Work per run, in instructions (M3 / M4F) |
+| Runs | When | Priority | Baseline instructions (M3 / M4F) |
 |---|---|---|---|
 | `SysTick_Handler` | every 1 ms | 0, most urgent | short: wakes the tasks that are due |
 | serial receive interrupt | every byte | 1 | short: stores one byte |
@@ -130,7 +132,7 @@ if (battery_read(&b)) { /* false until the first publish */ }
 
 ```c
 void board_servo_read(joint_state_t *now);   /* joint angles, gripper opening, gripper force */
-void board_servo_write(const joints_t *cmd); /* already limited to 2 rad/s and 0.2 m/s */
+void board_servo_write(const joints_t *cmd); /* tracking is rate limited, HOLD reanchors to measured joints */
 ```
 
 ## 5. What ROS 2 sees
@@ -138,7 +140,7 @@ void board_servo_write(const joints_t *cmd); /* already limited to 2 rad/s and 0
 One action server, `/arm/pick`, of type `arm_msgs/action/Pick`:
 
 ```
-string object                  # selects a grip preset the arm knows, e.g. "cup"
+string object                  # bolt, cup or generic
 geometry_msgs/Point position   # metres, in the arm's base frame
 ---
 bool success
@@ -150,13 +152,14 @@ float32 progress               # 0..1
 
 | Situation | What the ROS client gets |
 |---|---|
-| Out of reach, not a number, object name over 31 characters, or already busy | Goal rejected at once |
+| Busy, missing or loaded hand sample, unknown preset, z below zero, nonfinite or unreachable point | Goal rejected at once |
 | Picked | `SUCCEEDED`, "holding object" |
+| Invalid grip force during grip or lift | `ABORTED`, "invalid grip force" |
 | Nothing there | `ABORTED`, "gripper closed on nothing" |
 | Object lost while lifting | `ABORTED`, "object slipped" |
 | A joint is blocked for 15 s | `ABORTED`, "timed out" |
 | The way there crosses the edge of the workspace | `ABORTED`, "path leaves the workspace" |
-| Cancel | `CANCELED`. The arm stops where it is and keeps hold of what it holds |
+| Cancel | `CANCELED`. The controller requests the measured pose and keeps the last gripper command under load |
 | Cable out in mid-pick | The arm disappears from ROS after 2 s. Once it is visible again, ask for the result again and you get it. A request sent while the arm is away is never answered |
 | Arm reset in mid-pick | The result comes back as "unknown goal" |
 
@@ -211,10 +214,11 @@ test/        arm_test.c              the arm logic on a PC, with simulated servo
              frame_test.c            serial framing against zenoh-pico's own
              stress.c fasttick.c     topics under constant interruption
              speed.c                 instruction counts
+             trace.c                 host CSV traces for the architecture diagrams
              rig.py cable.py         emulated board, pluggable cable, ROS 2 router
-             acceptance.py           23 checks through the normal ROS 2 action client
+             acceptance.py           27 checks through the normal ROS 2 action client
 third_party/  fetch.sh changes.patch  Pico-ROS 3519af8 with zenoh-pico 1.9.0 and Micro-CDR, plus our changes
-ros_ws/      src/arm_msgs            the Pick action
+ros_ws/      src/arm_msgs            the Pick action and companion interface definitions
 tools/       export_plan.py          writes the single-file form of this plan (add new files to its list)
 ```
 
@@ -256,7 +260,7 @@ Do them in order. Each has a test that passes or fails; do not start the next on
 
 ### M0. Reproduce the starting point (no hardware)
 
-Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (115 checks).
+Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (135 checks).
 
 ### M1. A real board, still with the simulated arm
 
@@ -275,7 +279,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 - Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
 - Put joint limits, directions and zero offsets in that file. Measure your arm and set the lengths at the top of `arm/arm.c`. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; `test/arm_test.c` checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it.
-- Hobby servos driven by pulses report no position. Return the last command instead, and expect a jump at power-up.
+- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion.
 
 **Done when** switching on does not move the arm, the emergency stop works with the processor halted, every joint follows a slow ±10° sweep within 2°, and the hand reaches 10 marked points within 5 mm.
 
@@ -293,14 +297,14 @@ This proves the chip, the clock and the ROS link before anything can move.
   - The arm sends the time stamp as zero. A small node on the PC sets it on arrival, a few milliseconds late, and republishes for `robot_state_publisher`, which needs a valid stamp for TF.
   - It takes 11.5 KB/s of the cable, whether or not anyone listens. That is an eighth of 921600 baud but all of 115200 baud, where goal answers slowed from 40 ms to between 250 and 800.
   - It takes 0.9 KB of the memory pool, so make the pool 1 KB bigger. That still fits an F103.
-- Write the ROS 2 node that takes an object's position from the camera, converts it to the arm's base frame with tf2, sends the goal, and retries at most twice.
+- Write the ROS 2 node that takes an object's position from the camera, converts it to the arm's base frame with tf2, sends the goal, and reconciles its UUID and physical state before any retry.
 - Add a launch file that starts the router with the settings of section 5.
 
 **Done when** RViz moves in step with the real arm, and "pick the cup" from a camera detection works 9 times out of 10.
 
 ### M5. More skills
 
-- Start with `place`. Until it exists, a new pick drops whatever the hand holds, because its first step opens the gripper.
+- Start with `place`. Permit a new pick only after verified release. The current simulator requires a zero-load reading and has no release action.
 - A skill is a function in `arm/` with its own command and status topics, tests in `test/arm_test.c`, and an action in `ros/`.
 - Each further action server costs about 6 KB of RAM (5.3 KB from the pool, 0.6 KB fixed), so raise `PORT_POOL_BYTES`. On an F103 that does not fit; there, use one action with a skill name in the goal.
 
@@ -339,7 +343,7 @@ Almost all of these cost a failure during development. The code already handles 
 
 ## 9. Measured numbers
 
-All from emulation. The emulator counts instructions, not clock cycles, so real chips will differ.
+Historical emulation results from before the control changes. Remeasure timing, memory and the expanded joint target on each target. The emulator counts instructions rather than cycles.
 
 | What | Result |
 |---|---|
@@ -376,7 +380,7 @@ Use the default until the owner of the arm answers.
 | How does the gripper feel an object: motor current, sensor, nothing? | A force value arrives with the joint state |
 | Which board? | An STM32H5 Nucleo board |
 | Serial cable or Ethernet to the PC? | Serial at 921600 baud |
-| Who converts camera positions to the arm's base frame? | The central computer |
+| Who converts camera positions to the arm's base frame? | The planned Linux companion |
 
 ## Licences
 

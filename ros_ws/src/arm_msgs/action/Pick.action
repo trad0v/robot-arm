@@ -1,6 +1,6 @@
 # "Pick <object> at <position>". The arm plans and controls the motion itself.
-string object                  # selects a grip preset the arm knows, e.g. "cup"
-geometry_msgs/Point position   # metres, in the arm's base frame
+string object                  # explicit preset: bolt, cup or generic
+geometry_msgs/Point position   # metres in arm_base, table at z=0 in simulation
 ---
 bool success
 string message

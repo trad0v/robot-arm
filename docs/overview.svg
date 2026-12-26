@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="754" viewBox="0 0 1200 754" role="img" aria-label="From a goal to a grip">
+<title>From a goal to a grip</title>
+<desc>The planned Linux companion selects a grasp. The STM32 runs the accepted pick locally. Today, send a preset and XYZ. With object IDs, only the companion will send coordinate goals.</desc>
+<defs>
+<marker id="p0m0" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6">
+<path d="M0 0L7 3L0 6Z" fill="#007565"/>
+</marker>
+<marker id="p0m1" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6">
+<path d="M0 0L7 3L0 6Z" fill="#3659ad"/>
+</marker>
+<marker id="p0m2" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6">
+<path d="M0 0L7 3L0 6Z" fill="#b53e27"/>
+</marker>
+<marker id="p0m3" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6">
+<path d="M0 0L7 3L0 6Z" fill="#162e3b"/>
+</marker>
+<marker id="p0m4" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6">
+<path d="M0 0L7 3L0 6Z" fill="#526875"/>
+</marker>
+<marker id="p0m5" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6">
+<path d="M0 0L7 3L0 6Z" fill="#e4f4ef"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="1200" height="754" rx="0" fill="#fcfcf9" stroke="none" stroke-width="1.4" />
+<rect x="44" y="26" width="38" height="38" rx="9" fill="#162e3b" stroke="none" stroke-width="1.4" />
+<g transform="translate(50,32) scale(0.8)">
+<path d="M3 30H27 M8 29L12 16L6 9L13 3L26 9L27 15 M22 20L22 16H32V20 M17 29L14 17" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="96" y="52" font-family="'DM Sans',Arial,sans-serif" font-size="19" fill="#162e3b" font-weight="700" text-anchor="start">ROBOT ARM</text>
+<text x="241" y="51" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#526875" font-weight="500" text-anchor="start">/   SOFTWARE ARCHITECTURE</text>
+<text x="1156" y="51" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="15" fill="#526875" font-weight="500" text-anchor="end">01   /   05     OVERVIEW</text>
+<text x="44" y="117" font-family="'DM Sans',Arial,sans-serif" font-size="43" fill="#162e3b" font-weight="700" text-anchor="start">From a goal to a grip</text>
+<text x="45" y="151" font-family="'DM Sans',Arial,sans-serif" font-size="19" fill="#526875" font-weight="500" text-anchor="start">The planned Linux companion selects a grasp. The STM32 runs the accepted pick locally.</text>
+<rect x="304" y="431" width="852" height="230" rx="15" fill="#e4f4ef" stroke="#007565" stroke-width="1.4" />
+<text x="463" y="463" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="15" fill="#007565" font-weight="500" text-anchor="start">STM32 CONTROLLER   /   SIMULATED SERVOS</text>
+<rect x="44" y="496" width="199" height="118" rx="12" fill="#fff" stroke="#007565" stroke-width="1.4" />
+<g transform="translate(61,512) scale(0.78)">
+<path d="M2 4H30V23H2Z M16 23V29 M9 29H23 M8 10L12 14L8 18 M16 18H22" fill="none" stroke="#007565" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="61" y="566" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">ROS 2 client</text>
+<text x="61" y="592" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#007565" font-weight="500" text-anchor="start">/arm/pick</text>
+<rect x="328" y="496" width="218" height="118" rx="12" fill="#fff" stroke="#007565" stroke-width="1.4" />
+<g transform="translate(345,512) scale(0.78)">
+<path d="M12 9H9A7 7 0 0 0 9 23H12 M20 9H23A7 7 0 0 1 23 23H20 M9 16H23" fill="none" stroke="#007565" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="345" y="566" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">Action server</text>
+<text x="345" y="592" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#007565" font-weight="500" text-anchor="start">ros/pick_action.c</text>
+<rect x="613" y="496" width="230" height="118" rx="12" fill="#fff" stroke="#007565" stroke-width="1.4" />
+<g transform="translate(630,512) scale(0.78)">
+<path d="M5 5H27V27H5Z M11 11H21V21H11Z M10 1V5 M16 1V5 M22 1V5 M10 27V31 M16 27V31 M22 27V31 M1 10H5 M1 16H5 M1 22H5 M27 10H31 M27 16H31 M27 22H31" fill="none" stroke="#007565" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="630" y="566" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">Pick sequence</text>
+<text x="630" y="592" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#007565" font-weight="500" text-anchor="start">pick_task · 100 Hz</text>
+<rect x="908" y="496" width="223" height="118" rx="12" fill="#fff" stroke="#007565" stroke-width="1.4" />
+<g transform="translate(925,512) scale(0.78)">
+<path d="M1 17H7L11 5L16 27L21 9L25 17H31" fill="none" stroke="#007565" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="925" y="566" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">Servo loop</text>
+<text x="925" y="592" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#007565" font-weight="500" text-anchor="start">servo_task · 1 kHz</text>
+<path d="M243 548H326" fill="none" stroke="#007565" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m0)" stroke-dasharray="none"/>
+<path d="M546 548H611" fill="none" stroke="#007565" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m0)" stroke-dasharray="none"/>
+<path d="M843 548H906" fill="none" stroke="#007565" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m0)" stroke-dasharray="none"/>
+<path d="M908 583H845" fill="none" stroke="#526875" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m4)" stroke-dasharray="none"/>
+<path d="M613 583H548" fill="none" stroke="#526875" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m4)" stroke-dasharray="none"/>
+<path d="M328 583H245" fill="none" stroke="#526875" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m4)" stroke-dasharray="none"/>
+<text x="437" y="642" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#526875" font-weight="500" text-anchor="middle">Zenoh / serial</text>
+<text x="727" y="642" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#526875" font-weight="500" text-anchor="middle">phase + progress</text>
+<text x="1021" y="642" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#526875" font-weight="500" text-anchor="middle">joints + grip force</text>
+<text x="44" y="207" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="15" fill="#3659ad" font-weight="500" text-anchor="start">BY OBJECT ID</text>
+<text x="44" y="466" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="15" fill="#007565" font-weight="500" text-anchor="start">BY COORDINATE</text>
+<path d="M47 636H74" fill="none" stroke="#007565" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m0)" stroke-dasharray="none"/>
+<text x="85" y="642" font-family="'DM Sans',Arial,sans-serif" font-size="15" fill="#162e3b" font-weight="500" text-anchor="start">Command</text>
+<path d="M74 659H47" fill="none" stroke="#526875" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m4)" stroke-dasharray="none"/>
+<text x="85" y="665" font-family="'DM Sans',Arial,sans-serif" font-size="15" fill="#162e3b" font-weight="500" text-anchor="start">Feedback</text>
+<g opacity="1">
+<rect x="304" y="183" width="852" height="192" rx="15" fill="#edf1fb" stroke="#3659ad" stroke-width="1.4" stroke-dasharray="7 6"/>
+<text x="328" y="214" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="15" fill="#3659ad" font-weight="500" text-anchor="start">LINUX COMPANION   /   PLANNED SERVERS</text>
+<rect x="328" y="234" width="221" height="118" rx="12" fill="#fff" stroke="#3659ad" stroke-width="1.4" />
+<g transform="translate(345,250) scale(0.78)">
+<path d="M2 4H9V11H2Z M23 21H30V28H23Z M6 12V25H17 M8 7H26V15 M22 12L26 16L30 12" fill="none" stroke="#3659ad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="345" y="304" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">Grasp planner</text>
+<text x="345" y="330" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#3659ad" font-weight="500" text-anchor="start">check + revalidate</text>
+<rect x="630" y="234" width="218" height="118" rx="12" fill="#fff" stroke="#3659ad" stroke-width="1.4" />
+<g transform="translate(647,250) scale(0.78)">
+<path d="M2 11V3H10 M21 3H30V11 M30 21V29H21 M10 29H2V21 M10 10H22V22H10Z" fill="none" stroke="#3659ad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="647" y="304" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">Object tracks</text>
+<text x="647" y="330" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#3659ad" font-weight="500" text-anchor="start">ID + pose + time</text>
+<rect x="926" y="234" width="205" height="118" rx="12" fill="#fff" stroke="#3659ad" stroke-width="1.4" />
+<g transform="translate(943,250) scale(0.78)">
+<path d="M1 16Q16 -4 31 16Q16 36 1 16Z M22 16A6 6 0 1 1 10 16A6 6 0 1 1 22 16" fill="none" stroke="#3659ad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="943" y="304" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">Wrist sensing</text>
+<text x="943" y="330" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#3659ad" font-weight="500" text-anchor="start">RGB + depth</text>
+<path d="M926 291H850" fill="none" stroke="#3659ad" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m1)" stroke-dasharray="6 4"/>
+<path d="M630 291H551" fill="none" stroke="#3659ad" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m1)" stroke-dasharray="6 4"/>
+<rect x="44" y="234" width="199" height="118" rx="12" fill="#fff" stroke="#3659ad" stroke-width="1.4" />
+<g transform="translate(61,250) scale(0.78)">
+<path d="M2 4H30V23H2Z M16 23V29 M9 29H23 M8 10L12 14L8 18 M16 18H22" fill="none" stroke="#3659ad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+</g>
+<text x="61" y="304" font-family="'DM Sans',Arial,sans-serif" font-size="21" fill="#162e3b" font-weight="700" text-anchor="start">ROS 2 client</text>
+<text x="61" y="330" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#3659ad" font-weight="500" text-anchor="start">pick_object(32)</text>
+<path d="M243 293H326" fill="none" stroke="#3659ad" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m1)" stroke-dasharray="6 4"/>
+<path d="M438 352V494" fill="none" stroke="#3659ad" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#p0m1)" stroke-dasharray="6 5"/>
+<rect x="454" y="387" width="286" height="31" rx="5" fill="#fcfcf9" stroke="none" stroke-width="1.4" />
+<text x="463" y="407" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="15" fill="#3659ad" font-weight="500" text-anchor="start">preset + point in arm_base</text>
+</g>
+<path d="M44 688H1156" fill="none" stroke="#c6d3d6" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"  stroke-dasharray="none"/>
+<text x="45" y="724" font-family="'DM Sans',Arial,sans-serif" font-size="16" fill="#526875" font-weight="500" text-anchor="start">Today, send a preset and XYZ. With object IDs, only the companion will send coordinate goals.</text>
+<text x="1156" y="724" font-family="'DM Mono',Consolas,'Liberation Mono',monospace" font-size="14" fill="#526875" font-weight="500" text-anchor="end">trad0v / robot-arm</text>
+</svg>

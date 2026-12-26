@@ -83,7 +83,7 @@ static void on_send_goal(z_loaned_query_t *q, void *ctx) {
     bool ok = read_request(q, in, sizeof in, &r) && ucdr_deserialize_array_uint8_t(&r, id, 16)
            && ucdr_deserialize_string(&r, object, sizeof object) && ucdr_deserialize_array_double(&r, p, 3);
     pick_cmd_t job;
-    ok = ok && !active && pick_plan(object, (vec3_t){ (float)p[0], (float)p[1], (float)p[2] }, &job);   /* busy or impossible: say no now */
+    ok = ok && !active && pick_ready() && pick_plan(object, (vec3_t){ (float)p[0], (float)p[1], (float)p[2] }, &job);   /* busy or impossible: say no now */
     if (ok) {
         memcpy(goal_id, id, 16);
         job.id = ++goal_seq;

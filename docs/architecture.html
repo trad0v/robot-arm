@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot arm · Software architecture</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#172938;background:#e8edee;font:15px "DM Sans",Arial,sans-serif}
+main{max-width:1320px;margin:0 auto;padding:16px 24px}
+nav,aside,footer{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+button{color:inherit;background:transparent;font:inherit;border:0;border-radius:7px;padding:10px 14px;cursor:pointer;font-weight:600}
+button:hover{background:#d9e2e4}
+button[aria-pressed=true]{background:#162d39;color:white}
+button:disabled{opacity:.3;cursor:default}
+button:focus-visible{outline:3px solid #ba642a}
+nav{padding:0 0 13px}
+nav button:last-child{margin-left:auto}
+.viewer{overflow:auto;box-shadow:0 6px 24px #0d314114;border-radius:12px}
+svg{display:block;width:100%;height:auto;background:#fcfcf9;min-width:790px}
+[data-track]{cursor:pointer}
+[data-track]:hover rect,[data-track]:focus rect{stroke-width:3px}
+aside{min-height:56px;padding:12px 0 4px}
+aside span{margin-left:4px;font-weight:600;margin-right:10px}
+aside button{border:1px solid #bbcace;padding:8px 13px;background:#f6f9fa;font-size:14px}
+footer{padding:8px 0 6px;color:#425864;font-size:14px}
+#status{margin-right:auto;flex:1;min-width:230px}
+[hidden]{display:none!important}
+@media(max-width:720px){main{padding:8px}button{font-size:13px;padding:9px}nav{gap:2px}aside{gap:5px}aside span{width:100%}nav button:last-child{margin-left:0}}
+@page{size:1200px 754px;margin:0}
+@media print{body,main,.viewer{padding:0;background:white;margin:0;overflow:visible;border-radius:0;box-shadow:none}nav,aside,footer{display:none}section,section[hidden]{display:block!important;break-after:page}section:last-child{break-after:auto}svg{width:1200px;height:754px}}
+</style>
+<main>
+<nav aria-label="Diagram"></nav>
+<div class="viewer" id="pages"></div>
+<aside aria-label="Diagram options"></aside>
+<footer><span id="status" role="status"></span><button id="back">← Previous</button><button id="next">Next →</button></footer>
+</main>
+<script>
+"use strict";
+// All examples are local. No network requests, robot connection or live telemetry.
+const navy='#162e3b',steel='#526875',line='#c6d3d6',paper='#fcfcf9',white='#fff',
+ teal='#007565',ice='#e4f4ef',blue='#3659ad',mist='#edf1fb',red='#b53e27',rose='#faeae5',faint='#f1f4f4';
+const mono="'DM Mono',Consolas,'Liberation Mono',monospace", sans="'DM Sans',Arial,sans-serif";
+const tabs=['Overview','Object 32','Control loop','Recovery','Design review'];
+const names=['From a goal to a grip','Which object can the arm pick?','Ten servo ticks per pick update','What happens when a pick stops?','A timeout must clear the old target'];
+const ids=['system','objects','runtime','recovery','review'];
+let index=0, target=32, phase=3, incident=0,layer=0,trace=0,prefix;
+const T=(x,y,s,z=18,c=navy,w=500,a='start',font=sans)=>`<text x="${x}" y="${y}" font-family="${font}" font-size="${z}" fill="${c}" font-weight="${w}" text-anchor="${a}">${s}</text>`;
+const M=(x,y,s,c=steel,z=14,a='start')=>T(x,y,s,z,c,500,a,mono);
+const R=(x,y,w,h,f=white,b='none',r=12,attr='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${f}" stroke="${b}" stroke-width="1.4" ${attr}/>`;
+const C=(x,y,r,f,b='none',w=1.5)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" stroke="${b}" stroke-width="${w}"/>`;
+const colors=[teal,blue,red,navy,steel,ice];
+function path(d,c=steel,w=2,arrow=false,dash=''){
+ return `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" ${arrow?'marker-end="url(#'+prefix+colors.indexOf(c)+')"':''} stroke-dasharray="${dash||'none'}"/>`
+}
+const A=(d,c=teal,dash='')=>path(d,c,2.3,true,dash);
+function tag(x,y,label,bg,fg,width){
+ let w=width||label.length*8.6+26;return R(x,y,w,28,bg,'none',6)+M(x+w/2,y+19,label,fg,13.5,'middle')
+}
+function icon(x,y,id,c=navy,k=1){
+ const d={arm:'M3 30H27 M8 29L12 16L6 9L13 3L26 9L27 15 M22 20L22 16H32V20 M17 29L14 17',eye:'M1 16Q16 -4 31 16Q16 36 1 16Z M22 16A6 6 0 1 1 10 16A6 6 0 1 1 22 16',track:'M2 11V3H10 M21 3H30V11 M30 21V29H21 M10 29H2V21 M10 10H22V22H10Z',plan:'M2 4H9V11H2Z M23 21H30V28H23Z M6 12V25H17 M8 7H26V15 M22 12L26 16L30 12',cpu:'M5 5H27V27H5Z M11 11H21V21H11Z M10 1V5 M16 1V5 M22 1V5 M10 27V31 M16 27V31 M22 27V31 M1 10H5 M1 16H5 M1 22H5 M27 10H31 M27 16H31 M27 22H31',wave:'M1 17H7L11 5L16 27L21 9L25 17H31',jaws:'M15 2V9 M5 9H27V23L23 27 M5 9V23L9 27 M12 21H20V29H12Z',client:'M2 4H30V23H2Z M16 23V29 M9 29H23 M8 10L12 14L8 18 M16 18H22',link:'M12 9H9A7 7 0 0 0 9 23H12 M20 9H23A7 7 0 0 1 23 23H20 M9 16H23',ok:'M5 17L12 24L28 7',x:'M7 7L25 25M25 7L7 25'};
+ return `<g transform="translate(${x},${y}) scale(${k})">${path(d[id],c,2.4)}</g>`
+}
+function frame(i,sub,foot,content){
+ const markers=colors.map((c,j)=>`<marker id="${prefix+j}" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" viewBox="0 0 7 6"><path d="M0 0L7 3L0 6Z" fill="${c}"/></marker>`).join('');
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 754" role="${i===1?'group':'img'}" aria-label="${names[i]}"><title>${names[i]}</title><desc>${sub} ${foot}</desc><defs>${markers}</defs>`+
+ R(0,0,1200,754,paper,'none',0)+R(44,26,38,38,navy,'none',9)+icon(50,32,'arm',white,.8)+T(96,52,'ROBOT ARM',19,navy,700)+M(241,51,'/   SOFTWARE ARCHITECTURE',steel,14)+M(1156,51,'0'+(i+1)+'   /   05     '+tabs[i].toUpperCase(),steel,15,'end')+
+ T(44,117,names[i],43,navy,700)+T(45,151,sub,19,steel)+content+
+ path('M44 688H1156',line,1.4)+T(45,724,foot,16,steel,500)+M(1156,724,'trad0v / robot-arm',steel,14,'end')+'</svg>'
+}
+function node(x,y,w,h,name,detail,symbol,c){
+ return R(x,y,w,h,white,c,12)+icon(x+17,y+16,symbol,c,.78)+T(x+17,y+70,name,21,navy,700)+M(x+17,y+96,detail,c,14)
+}
+function overview(){
+ const planned=R(304,183,852,192,mist,blue,15,'stroke-dasharray="7 6"')+M(328,214,'LINUX COMPANION   /   PLANNED SERVERS',blue,15)+
+ node(328,234,221,118,'Grasp planner','check + revalidate','plan',blue)+node(630,234,218,118,'Object tracks','ID + pose + time','track',blue)+node(926,234,205,118,'Wrist sensing','RGB + depth','eye',blue)+
+ A('M926 291H850',blue,'6 4')+A('M630 291H551',blue,'6 4')+
+ node(44,234,199,118,'ROS 2 client','pick_object(32)','client',blue)+A('M243 293H326',blue,'6 4')+
+ A('M438 352V494',blue,'6 5')+R(454,387,286,31,paper,'none',5)+M(463,407,'preset + point in arm_base',blue,15);
+ const current=R(304,431,852,230,ice,teal,15)+M(463,463,'STM32 CONTROLLER   /   SIMULATED SERVOS',teal,15)+
+ node(44,496,199,118,'ROS 2 client','/arm/pick','client',teal)+
+ node(328,496,218,118,'Action server','ros/pick_action.c','link',teal)+node(613,496,230,118,'Pick sequence','pick_task · 100 Hz','cpu',teal)+node(908,496,223,118,'Servo loop','servo_task · 1 kHz','wave',teal)+
+ A('M243 548H326')+A('M546 548H611')+A('M843 548H906')+
+ A('M908 583H845',steel)+A('M613 583H548',steel)+A('M328 583H245',steel)+M(437,642,'Zenoh / serial',steel,14,'middle')+M(727,642,'phase + progress',steel,14,'middle')+M(1021,642,'joints + grip force',steel,14,'middle')+
+ M(44,207,'BY OBJECT ID',blue,15)+M(44,466,'BY COORDINATE',teal,15)+A('M47 636H74')+T(85,642,'Command',15)+A('M74 659H47',steel)+T(85,665,'Feedback',15);
+ return frame(0,'The planned Linux companion selects a grasp. The STM32 runs the accepted pick locally.',
+ 'Today, send a preset and XYZ. With object IDs, only the companion will send coordinate goals.',
+ current+'<g opacity="'+(layer===1?'.16':'1')+'">'+planned+'</g>')
+}
+const objs=[
+ {id:31,x:183,y:386,w:89,h:46,angle:-15,why:'TOO_WIDE',fail:2,detail:'The jaws cannot clear both sides.'},
+ {id:32,x:308,y:413,w:52,h:32,angle:19,why:'DISPATCH',fail:4,detail:'Send bolt and (0.25, 0.05, 0.02) m.'},
+ {id:33,x:438,y:282,w:45,h:34,angle:0,why:'OUT_OF_REACH',fail:1,detail:'The arm cannot reach this point.'},
+ {id:34,x:419,y:490,w:48,h:35,angle:35,why:'STALE_DETECTION',fail:0,detail:'Scan again to confirm identity.'}];
+function selection(){
+ let o=objs.find(o=>o.id===target),c=o.fail===4?blue:red;
+ let s=R(44,182,496,477,white,line)+M(67,215,'WRIST VIEW   /   ILLUSTRATIVE',blue,15);
+ for(let x=80;x<530;x+=20)for(let y=242;y<587;y+=20)s+=C(x,y,1.2,'#d8e0e2');
+ s+=path('M73 542 Q100 280 260 277 Q447 277 513 542',blue,1.6,false,'7 6')+
+ path('M256 542L'+o.x+' '+o.y,c,2,false,'4 5')+C(256,542,33,ice,teal)+icon(239,525,'arm',teal)+T(256,604,'Arm base',16,steel,600,'middle');
+ for(let item of objs){
+  const {x,y,w,h,angle,id}=item,b=id===target?c:steel;
+  s+=`<g role="button" tabindex="0" aria-label="Select object ${id}" aria-pressed="${id===target}" data-track="${id}"><g transform="rotate(${angle} ${x} ${y})">`+R(x-w/2,y-h/2,w,h,id===target?b:faint,b,7)+(id===target?R(x-w/2-7,y-h/2-7,w+14,h+14,'none',b,10,'stroke-dasharray="5 4"'):'')+'</g>'+
+  T(x,y-h/2-(angle?25:18),'#'+id,17,b,700,'middle')+'</g>'
+ }
+ s+=M(68,636,'Dashed arc · illustrative reach limit',steel,14);
+ s+=R(570,182,586,477,white,line)+M(593,215,'COMPANION   /   PLANNED',blue,15)+T(1129,216,'CanPick('+target+')',21,navy,700,'end',mono);
+ const tests=[['Current track','Same object, fresh observation'],['Reachable','Joint limits at the grasp point'],['Jaw fit','Opening and orientation'],['Clear route','Approach, fingers and lift']];
+ tests.forEach(([n,d],i)=>{
+  const v=i<o.fail?teal:i===o.fail?red:'#83929a', y=262+72*i;
+  if(i<3)s+=path('M613 '+(y+19)+'v34',line,2);
+  s+=C(613,y,18,i<o.fail?ice:i===o.fail?rose:faint)+
+  (i<=o.fail?icon(603,y-10,i<o.fail?'ok':'x',v,.62):path('M606 '+y+'h14',v,2))+
+  T(649,y-2,n,20,i<=o.fail?navy:steel,700)+T(649,y+20,d,16,steel)+M(1128,y+6,i<o.fail?'PASS':i===o.fail?'STOP':'SKIP',v,15,'end')
+ });
+ s+=R(590,531,546,108,o.fail===4?mist:rose)+T(611,565,o.why,20,c,700,'start',mono)+T(611,596,o.detail,19,navy,600)+T(611,621,o.fail===4?'Only after the pick action checks again.':'No motion goal is sent.',16,steel);
+ return frame(1,'The client sends a number. The companion checks identity, geometry and clearance before motion.',
+ 'CanPick reads a snapshot. PickObject must recheck the same track before sending a preset and XYZ.',s)
+}
+// Sampled host simulator traces, see test/trace.c. Units are ms, mm and N.
+const pickSamples=[[10, 1, 163.896, 0.0], [20, 1, 163.262, 0.0], [30, 1, 161.974, 0.0], [40, 1, 160.296, 0.0], [50, 1, 158.383, 0.0], [60, 1, 156.328, 0.0], [70, 1, 154.189, 0.0], [80, 1, 151.997, 0.0], [90, 1, 149.774, 0.0], [100, 1, 147.531, 0.0], [110, 1, 145.276, 0.0], [120, 1, 143.014, 0.0], [130, 1, 140.748, 0.0], [140, 1, 138.479, 0.0], [150, 1, 136.208, 0.0], [160, 1, 133.934, 0.0], [170, 1, 131.659, 0.0], [180, 1, 129.383, 0.0], [190, 1, 127.107, 0.0], [200, 1, 124.829, 0.0], [210, 1, 122.552, 0.0], [220, 1, 120.274, 0.0], [230, 1, 117.996, 0.0], [240, 1, 115.716, 0.0], [250, 1, 113.436, 0.0], [260, 1, 111.155, 0.0], [270, 1, 108.873, 0.0], [280, 1, 106.591, 0.0], [290, 1, 104.316, 0.0], [300, 1, 102.595, 0.0], [310, 2, 101.557, 0.0], [320, 2, 100.934, 0.0], [330, 2, 100.196, 0.0], [340, 2, 99.352, 0.0], [350, 2, 98.446, 0.0], [360, 2, 97.502, 0.0], [370, 2, 96.535, 0.0], [380, 2, 95.555, 0.0], [390, 2, 94.567, 0.0], [400, 2, 93.574, 0.0], [410, 2, 92.578, 0.0], [420, 2, 91.581, 0.0], [430, 2, 90.583, 0.0], [440, 2, 89.584, 0.0], [450, 2, 88.585, 0.0], [460, 2, 87.586, 0.0], [470, 2, 86.586, 0.0], [480, 2, 85.587, 0.0], [490, 2, 84.587, 0.0], [500, 2, 83.588, 0.0], [510, 2, 82.588, 0.0], [520, 2, 81.589, 0.0], [530, 2, 80.589, 0.0], [540, 2, 79.59, 0.0], [550, 2, 78.59, 0.0], [560, 2, 77.59, 0.0], [570, 2, 76.591, 0.0], [580, 2, 75.591, 0.0], [590, 2, 74.592, 0.0], [600, 2, 73.592, 0.0], [610, 2, 72.592, 0.0], [620, 2, 71.593, 0.0], [630, 2, 70.593, 0.0], [640, 2, 69.594, 0.0], [650, 2, 68.594, 0.0], [660, 2, 67.594, 0.0], [670, 2, 66.595, 0.0], [680, 2, 65.595, 0.0], [690, 2, 64.596, 0.0], [700, 2, 63.596, 0.0], [710, 2, 62.596, 0.0], [720, 2, 61.597, 0.0], [730, 2, 60.597, 0.0], [740, 2, 59.598, 0.0], [750, 2, 58.598, 0.0], [760, 2, 57.598, 0.0], [770, 2, 56.599, 0.0], [780, 2, 55.599, 0.0], [790, 2, 54.599, 0.0], [800, 2, 53.6, 0.0], [810, 2, 52.6, 0.0], [820, 2, 51.601, 0.0], [830, 2, 50.601, 0.0], [840, 2, 49.601, 0.0], [850, 2, 48.602, 0.0], [860, 2, 47.602, 0.0], [870, 2, 46.602, 0.0], [880, 2, 45.603, 0.0], [890, 2, 44.603, 0.0], [900, 2, 43.603, 0.0], [910, 2, 42.604, 0.0], [920, 2, 41.604, 0.0], [930, 2, 40.604, 0.0], [940, 2, 39.605, 0.0], [950, 2, 38.605, 0.0], [960, 2, 37.605, 0.0], [970, 2, 36.606, 0.0], [980, 2, 35.606, 0.0], [990, 2, 34.606, 0.0], [1000, 2, 33.607, 0.0], [1010, 2, 32.607, 0.0], [1020, 2, 31.607, 0.0], [1030, 2, 30.608, 0.0], [1040, 2, 29.608, 0.0], [1050, 2, 28.608, 0.0], [1060, 2, 27.609, 0.0], [1070, 2, 26.609, 0.0], [1080, 2, 25.609, 0.0], [1090, 2, 24.61, 0.0], [1100, 2, 23.61, 0.0], [1110, 3, 22.61, 0.0], [1120, 3, 21.611, 0.0], [1130, 3, 20.964, 0.0], [1140, 3, 20.577, 0.0], [1150, 3, 20.346, 0.0], [1160, 3, 20.207, 0.0], [1170, 3, 20.124, 0.0], [1180, 3, 20.074, 0.0], [1190, 3, 20.044, 0.0], [1200, 3, 20.027, 0.0], [1210, 3, 20.016, 0.0], [1220, 3, 20.01, 0.12], [1230, 3, 20.006, 0.32], [1240, 3, 20.003, 0.52], [1250, 3, 20.002, 0.72], [1260, 3, 20.001, 0.92], [1270, 3, 20.001, 1.12], [1280, 3, 20.001, 1.32], [1290, 3, 20.0, 1.52], [1300, 3, 20.0, 1.72], [1310, 3, 20.0, 1.92], [1320, 3, 20.0, 2.12], [1330, 3, 20.0, 2.32], [1340, 3, 20.0, 2.52], [1350, 3, 20.0, 2.72], [1360, 3, 20.0, 2.92], [1370, 3, 20.0, 3.12], [1380, 3, 20.0, 3.32], [1390, 3, 20.0, 3.52], [1400, 3, 20.0, 3.72], [1410, 3, 20.0, 3.92], [1420, 3, 20.0, 4.12], [1430, 3, 20.0, 4.32], [1440, 3, 20.0, 4.52], [1450, 3, 20.0, 4.72], [1460, 3, 20.0, 4.92], [1470, 3, 20.0, 5.12], [1480, 3, 20.0, 5.32], [1490, 3, 20.0, 5.52], [1500, 3, 20.0, 5.72], [1510, 3, 20.0, 5.92], [1520, 4, 20.0, 6.12], [1530, 4, 20.0, 6.32], [1540, 4, 20.851, 6.52], [1550, 4, 22.569, 6.72], [1560, 4, 24.807, 6.92], [1570, 4, 27.356, 7.12], [1580, 4, 30.092, 7.32], [1590, 4, 32.939, 7.52], [1600, 4, 35.853, 7.72], [1610, 4, 38.808, 7.92], [1620, 4, 41.787, 8.0], [1630, 4, 44.779, 8.0], [1640, 4, 47.78, 8.0], [1650, 4, 50.785, 8.0], [1660, 4, 53.794, 8.0], [1670, 4, 56.805, 8.0], [1680, 4, 59.816, 8.0], [1690, 4, 62.827, 8.0], [1700, 4, 65.837, 8.0], [1710, 4, 68.846, 8.0], [1720, 4, 71.855, 8.0], [1730, 4, 74.863, 8.0], [1740, 4, 77.872, 8.0], [1750, 4, 80.88, 8.0], [1760, 4, 83.889, 8.0], [1770, 4, 86.898, 8.0], [1780, 4, 89.906, 8.0], [1790, 4, 92.912, 8.0], [1800, 4, 95.636, 8.0], [1810, 5, 97.385, 8.0]], jamBaseline=[0.0, -8.347, -14.035, -17.43, -19.459, -20.672, -21.398, -21.832, -22.092, -22.248, -22.341, -22.397, -22.43, -22.45, -22.462, -22.469, -22.474, -22.476, -22.478, -22.479, -22.479, -22.479, -22.48, -22.48, -22.48, -22.48, -22.48, -22.48, -22.48, -22.48, -22.48], jamRevised=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+const phases=['Approach','Descend','Grip','Lift','Done'];
+function runtime(){
+ let s=R(44,181,1112,161,white,line)+M(65,212,'SCHEDULER   /   ONE 10 ms PERIOD',teal,15)+M(1134,212,'app/main.c  ·  core/rt.c',steel,14,'end');
+ s+=T(65,256,'Servo  ·  1 kHz',18,navy,700)+T(65,305,'Pick  ·  100 Hz',18,navy,700);
+ for(let j=0;j<10;j++){
+  let x=248+j*89;
+  s+=R(x,231,81,35,teal,'none',6)+M(x+40,254,'+'+j+' ms',white,14,'middle');
+ }
+ s+=R(248,280,882,37,ice,teal,6)+T(689,305,'Read feedback     →     update phase     →     publish joint target',18,teal,700,'middle');
+ const choices=phases.map((label,i)=>pickSamples.find(s=>s[1]===i+1)),sample=choices[phase];
+ const x=t=>125+(t-10)*.438, y=h=>589-h*1.09;
+ s+=R(44,366,1112,293,white,line)+M(66,397,'TIP HEIGHT   /   BOLT FIXTURE',teal,15)+M(1134,397,'SIMULATED TIME',steel,14,'end');
+ for(let h of [0,50,100,150]){
+  s+=path('M125 '+y(h)+'H913',line,1)+M(108,y(h)+5,h+' mm',steel,13,'end')
+ }
+ s+=path(pickSamples.map(([t,p,h],i)=>(i?'L':'M')+x(t)+' '+y(h)).join(''),teal,3.4);
+ choices.forEach(([t,p,h],i)=>{
+  let v=i===phase?blue:teal;
+  s+=path('M'+x(t)+' '+y(h)+'V597',v,1.5,false,'3 4')+C(x(t),y(h),i===phase?8:5,white,v,3)+T(x(t),620,phases[i],16,v,700,'middle')+M(x(t),642,t+' ms',steel,13,'middle')
+ });
+ s+=R(953,416,181,218,mist)+M(970,445,'AT ENTRY',blue)+T(970,478,phases[phase],24,navy,700)+
+ M(970,512,'Tip height',steel,13)+T(970,538,sample[2].toFixed(1)+' mm',21,blue,700)+M(970,574,'Grip force',steel,13)+T(970,602,sample[3].toFixed(2)+' N',21,blue,700);
+ return frame(2,'The pick sequence runs every 10 ms. The servo loop reads sensors and updates the drive every 1 ms.',
+ 'The bolt preset uses a 6 N lift threshold. The simulator reaches 8 N because the controller does not regulate force.',s)
+}
+const incidents=[
+ ['Goal refused','Unknown preset, occupied hand or bad point','Reject before motion','Keep the previous goal record.','Rejected'],
+ ['Cancel received','The server accepts a matching cancel','Hold measured joints','Preserve the grip command under load.','Canceled'],
+ ['Motion fault','Timeout, path error, slip or invalid force¹','Replace the target','Hold the measured pose before reporting.','Aborted'],
+ ['Cable unplugged','The job was already accepted','Continue locally','Query the same UUID after reconnecting.','Recover'],
+ ['Board restarted','The previous UUID is lost','Reconcile the grip','Confirm the physical state before retrying.','Unknown']
+];
+function recovery(){
+ let s=M(65,213,'EVENT',steel,15)+M(520,213,'CONTROLLER OR CLIENT RESPONSE',steel,15)+M(1050,213,'OUTCOME',steel,15,'middle');
+ incidents.forEach(([e,d,n,r,o],i)=>{
+ const y=230+i*86,c=i===3?blue:i===1?teal:red,bg=i===3?mist:i===1?ice:rose;
+ s+=R(44,y,1112,76,i===incident?bg:white,i===incident?c:line,10)+T(65,y+30,e,20,navy,700)+T(65,y+56,d,15.5,steel)+
+ A('M449 '+(y+38)+'h45',c)+T(520,y+30,n,20,navy,700)+T(520,y+56,r,15.5,steel)+tag(980,y+24,o.toUpperCase(),i===incident?white:bg,c,140);
+ });
+ return frame(3,'A canceled job, a failed motion and a lost connection need different responses.',
+ '¹ Invalid force is checked during grip and lift. The bridge remembers only the latest accepted UUID.',s)
+}
+function review(){
+ let s=R(44,181,706,473,white,line)+M(67,214,'AFTER THE JAM CLEARS   /   VERTICAL TRAVEL',teal,15)+T(67,248,'Same descent fault, two controller builds',23,navy,700);
+ const X=t=>131+1.88*t,Y=h=>309-h*10;
+ for(let h of [0,-5,-10,-15,-20,-25])s+=path('M131 '+Y(h)+'H695',line,1)+M(117,Y(h)+5,h+' mm',steel,13,'end');
+ for(let t of [0,100,200,300])s+=M(X(t),587,t+' ms',steel,14,'middle');
+ for(let [a,c,skip] of [[jamBaseline,red,2],[jamRevised,teal,1]]){
+  if(trace===skip)continue;
+  let h=a[a.length-1];
+  s+=path(a.map((v,i)=>(i?'L':'M')+X(i*10)+' '+Y(v)).join(''),c,3.6)+C(X(300),Y(h),6,c)+T(691,Y(h)-13,h.toFixed(2)+' mm',18,c,700,'end');
+ }
+ s+=C(98,625,6,red)+T(115,631,'Previous command',17,navy,600)+C(391,625,6,teal)+T(408,631,'Measured pose hold',17,navy,600);
+ s+=R(770,181,386,473,navy)+M(793,215,'CONTROL CHANGE', '#99dfce',15)+T(793,254,'Joint jam during descent',23,white,700)+
+ R(795,277,336,63,'#284654')+T(963,316,'Phase times out',19,white,700,'middle')+A('M963 343V365',ice)+
+ R(795,370,336,79,ice)+T(963,402,'Publish TARGET_HOLD',19,teal,700,'middle')+T(963,428,'Use measured joint angles',16,navy,500,'middle')+
+ A('M963 453V475',ice)+R(795,480,336,64,'#284654')+T(963,519,'Report ABORTED',19,white,700,'middle')+
+ T(795,587,'The next servo tick discards the',17,'#e0eef0')+T(795,612,'old command, even if the jam clears.',17,'#e0eef0');
+ return frame(4,'The original servo command stayed ahead of the blocked joints. A measured hold removes that stored motion.',
+ 'Host simulation only · fresh bolt fixture · test/trace.c jam · 300 ms after release. Physical braking is untested.',s)
+}
+const panels=[overview,selection,runtime,recovery,review];
+const $=s=>document.querySelector(s);
+const createButton=(parent,name,run,pressed)=>{
+ const b=document.createElement('button');b.textContent=name;b.onclick=run;
+ if(pressed!==undefined)b.setAttribute('aria-pressed',pressed);
+ parent.appendChild(b);return b
+};
+function draw(i){
+ prefix='p'+i+'m';
+ let p=document.getElementById(ids[i]);p.innerHTML=panels[i]();p.hidden=i!==index;
+}
+function show(i,resetScroll=true){
+ index=i;
+ const opts=[['View',['Full design','Current executor'],layer],['Select track',[31,32,33,34].map(n=>'#'+n),target-31],['Phase',phases,phase],['Focus',incidents.map(a=>a[0]),incident],['Trace',['Compare','Previous','Revised'],trace]];
+ const [label,labels,selected]=opts[i],aside=$('aside');
+ const prevFocus=aside.contains(document.activeElement);
+ aside.replaceChildren();const l=document.createElement('span');l.textContent=label;aside.appendChild(l);
+ labels.forEach((v,j)=>createButton(aside,v,()=>{
+  if(i===0)layer=j;
+  if(i===1)target=j+31;
+  if(i===2)phase=j;
+  if(i===3)incident=j;
+  if(i===4)trace=j;
+  show(i,false)
+ },selected===j));
+ if(prevFocus)aside.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+ tabs.forEach((n,j)=>{$('nav').children[j].setAttribute('aria-pressed',i===j);document.getElementById(ids[j]).hidden=i!==j});
+ draw(i);if(resetScroll)$('.viewer').scrollLeft=0;
+ $('#back').disabled=i===0;$('#next').disabled=i===4;
+ $('#status').textContent=[
+  layer?'The active server takes coordinates and an explicit grip preset.':'Blue dashed lines show planned calls. Green lines show the implemented control path.',
+  'Object '+target+' · '+objs[target-31].detail,
+  ['The hand opens and approaches the hover point.','The tip descends toward z = 20 mm.','The gripper closes until contact meets the threshold.','The gripper maintains closure during the lift.','The arm reports success and refuses another pick while loaded.'][phase],
+  ['Only bolt, cup and generic select presets.','A ROS cancellation cannot replace a hardware stop.','The controller stops tracking the previous target.','Do not resend an accepted goal on link loss.','An unknown result does not prove the hand is empty.'][incident],
+  'Reproduced from the initial simulated pose. No hardware is connected.'
+ ][i];
+}
+tabs.forEach((name,i)=>{
+ let p=document.createElement('section');p.id=ids[i];$('#pages').appendChild(p);
+ createButton($('nav'),'0'+(i+1)+'  '+name,()=>show(i));draw(i)
+});
+createButton($('nav'),'Print all diagrams',()=>window.print());
+$('#back').onclick=()=>show(Math.max(0,index-1));$('#next').onclick=()=>show(Math.min(4,index+1));
+function selectTrack(e){
+ const item=e.target.closest('[data-track]');
+ if(!item||index!==1)return;
+ e.preventDefault();target=Number(item.dataset.track);show(1,false);
+ if(e.type==='keydown')document.querySelector('[data-track="'+target+'"]').focus()
+}
+document.addEventListener('click',selectTrack);
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey)return;
+ if(e.key==='Enter'||e.key===' ')selectTrack(e);
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(Math.max(0,Math.min(4,index+(e.key==='ArrowRight'?1:-1))))}
+});
+let saved;
+window.addEventListener('beforeprint',()=>{saved=[layer,target,phase,incident,trace];[layer,target,phase,incident,trace]=[0,32,3,2,0];panels.forEach((p,i)=>draw(i))});
+window.addEventListener('afterprint',()=>{if(saved){[layer,target,phase,incident,trace]=saved;panels.forEach((p,i)=>draw(i))}});
+show(0);
+</script>
+</html>
