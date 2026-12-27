@@ -8,7 +8,7 @@ The simulator accepts only `bolt`, `cup` and `generic`. A successful grasp block
 
 ## 1. How to use this plan
 
-Give it to any AI model or engineer. There are two forms with the same content: the project folder, and one Markdown file that has this plan followed by every source file. To unpack the single file into an empty folder, run this there:
+Give it to any AI model or engineer. There are two forms: the project folder, and one Markdown file that has this plan followed by the firmware, its tests and `docs/design.md`, but not the simulators and the CAD. To unpack the single file into an empty folder, run this there:
 
 ```bash
 python3 -c "
@@ -167,9 +167,11 @@ float32 progress               # 0..1
 
 ```bash
 export RMW_IMPLEMENTATION=rmw_zenoh_cpp
-ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/[::]:7447","serial//dev/ttyACM0#baudrate=921600"];transport/link/tx/lease=2000' \
+ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/127.0.0.1:7447","serial//dev/ttyACM0#baudrate=921600"];transport/link/tx/lease=2000' \
   ros2 run rmw_zenoh_cpp rmw_zenohd
 ```
+
+Only programs on this PC can reach the arm this way. With `tcp/[::]:7447` instead, ROS nodes on other computers can too, but then every device on the network can move the arm.
 
 Then, in another terminal:
 
@@ -246,7 +248,7 @@ python3 test/rig.py m3                      # an emulated arm to play with; it p
 
 | Build | Processor | Memory limits it is held to |
 |---|---|---|
-| `m3` | Cortex-M3 | STM32F103C8: 64 KB flash, 20 KB RAM. Only link-time optimisation (`-flto`) makes it fit. Its memory pool is 11 KB, the others have 12 |
+| `m3` | Cortex-M3 | STM32F103C8: 64 KB flash, 20 KB RAM. Only link-time optimisation (`-flto`) makes it fit. Its memory pool is 11 KB, the other boards have 12, and the PC build has 48 |
 | `m4f` | Cortex-M4F | STM32F103CB: 128 KB flash, 20 KB RAM |
 | `m33` | Cortex-M33 | STM32H503: 128 KB flash, 32 KB RAM |
 | `f405` | STM32F405 with its own serial port | its own: 1 MB flash, 128 KB RAM |
@@ -258,7 +260,7 @@ Run `acceptance` on an otherwise idle computer. Under load the emulated boards l
 
 ## 7. Milestones
 
-Do them in order. Each has a test that passes or fails; do not start the next one before it passes.
+Do them in order. Each has a test that passes or fails; do not start the next one before it passes. For M2 to M5, `docs/design.md` is the newer document and decides where the two disagree. It moves perception and the actions that clients use to a Linux companion.
 
 ### M0. Reproduce the starting point (no hardware)
 
@@ -306,8 +308,8 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 ### M5. More skills
 
-- Start with `place`. Permit a new pick only after verified release. The current simulator requires a zero-load reading and has no release action.
-- A skill is a function in `arm/` with its own command and status topics, tests in `test/arm_test.c`, and an action in `ros/`.
+- Start with the motion and the release behind `/arm/place`, the companion's action. Permit a new pick only after verified release. The current simulator requires a zero-load reading and has no release action.
+- A skill is a function in `arm/` with tests in `test/arm_test.c`, and an action in `ros/`. It must not be a second task: `joint_target` has one writer (rule 2), so one task runs all skills and accepts one command at a time.
 - Each further action server costs about 6 KB of RAM (5.3 KB from the pool, 0.6 KB fixed), so raise `PORT_POOL_BYTES`. On an F103 that does not fit; there, use one action with a skill name in the goal.
 
 **Done when** "pick, place there, pick the next" runs 20 times in a row without a person.
@@ -367,7 +369,7 @@ Historical emulation results from before the control changes. Remeasure timing, 
 
 ## 10. Not tested yet
 
-- **Real chips.** Clock and pin set-up do not exist for the F405 board file (it refuses to build without `EMULATED`), and no STM32H5 board file has been written. The M3 and M33 results are for the processor cores and memory sizes of an STM32F103C8 and an STM32H503, not for their serial ports, clocks and other peripherals.
+- **Real chips.** The F405 board file lacks the clock set-up (it refuses to build without `EMULATED`), and its pin set-up has never run on a chip. No STM32H5 board file has been written. The M3 and M33 results are for the processor cores and memory sizes of an STM32F103C8 and an STM32H503, not for their serial ports, clocks and other peripherals.
 - **Real servos, gripper and grip sensing.** Link lengths, speeds, openings and forces are example values.
 - **Electrical noise, long cables, and runs longer than five minutes.**
 - **ROS 2 versions other than Jazzy.**
@@ -378,8 +380,8 @@ Use the default until the owner of the arm answers.
 
 | Question | Default |
 |---|---|
-| How many joints, what lengths, which servos (pulse, serial bus, CAN)? | Four joints and a gripper with example lengths; servo driver not written |
-| How does the gripper feel an object: motor current, sensor, nothing? | A force value arrives with the joint state |
+| How many joints, what lengths, which servos (pulse, serial bus, CAN)? | Four joints and a gripper with example lengths; servo driver not written. The CAD shows MG996R and MG90S servos, which report neither position nor load. M2 and M3 need both, so decide before printing the brackets |
+| How does the gripper feel an object: motor current, sensor, nothing? | A force value arrives with the joint state. The CAD shows a piezo film, which feels a touch but not a lasting grip |
 | Which board? | An STM32H5 Nucleo board |
 | Serial cable or Ethernet to the PC? | Serial at 921600 baud |
 | Who converts camera positions to the arm's base frame? | The planned Linux companion |
