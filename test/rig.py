@@ -34,7 +34,7 @@ class Rig:
             ['qemu-system-arm', '-nographic', '-monitor', 'none', *QEMU[self.variant], '-serial', f'unix:{wire},server=on,wait=on',
              '-semihosting-config', 'enable=on,target=native', '-kernel', elf])
     def power_off(self): self.board.kill(); self.board.wait()
-    def cable_out(self): self.cable.stdin.write(b'pull\n'); self.cable.stdin.flush()
+    def cable_out(self, wire=''): self.cable.stdin.write(f'pull {wire}\n'.encode()); self.cable.stdin.flush()     # wire: see cable.py
     def cable_in(self, fault=''): self.cable.stdin.write(f'plug {fault}\n'.encode()); self.cable.stdin.flush()    # fault: see cable.py
     def log(self, run=None): return [l for l in open(f'{self.dir}/board{run or self.runs}.log').read().splitlines() if l.startswith(('[', 'FAULT')) or 'ERROR: ' in l or 'runtime error' in l]
 
