@@ -31,9 +31,9 @@ For the point cloud alone, omit `--camera`. Add `--software` if RViz has renderi
 | ROS 2 topic | Data |
 |---|---|
 | `/arm/gz/lidar/points` | 16 × 16 PointCloud2 at a target rate of 20 Hz |
-| `/arm/gz/camera/image_raw` | 320 × 240 wrist RGB |
+| `/arm/gz/camera/image_raw` | 320 × 240 wrist RGB, with the jaws at the top |
 | `/arm/gz/camera/camera_info` | Camera calibration |
-| `/arm/gz/joint_states` | Four arm joints and two fingers |
+| `/arm/gz/joint_states` | Four arm joints and two fingers. All read 0 at the start, where the controller's angles are 0.3, 1.4, -1.7 and -1.27 rad |
 | `/clock` | Simulation time |
 
 To check message delivery, run `source env.bash` followed by `python3 check.py` in the gazebo folder. Each new terminal needs that environment for ROS CLI commands. The launch scripts set domain 46 and local discovery. To disable one bridge use `CAMERA=0 bash setup.sh` or `LIDAR=0 bash setup.sh`. RViz needs the LiDAR bridge to detect its frame.
