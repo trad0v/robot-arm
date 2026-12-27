@@ -46,7 +46,7 @@ A prompt to give with it:
 | Type of the pick command | A ROS 2 action | A pick takes seconds, can fail, reports progress, and must be cancellable. A topic gives no answer, and a service has no progress and no cancel. |
 | Where the picking logic runs | On the arm | Only about one command per second crosses the link, so its delay hardly matters, and the arm can finish a pick with the cable unplugged. |
 | If the link drops in mid-pick | The arm finishes the pick | Decided by the arm's owner. The arm has everything it needs for the pick, and ROS can fetch the result once the link is back. |
-| Chip | STM32H5 or F4 for the arm | An F103 runs it too, even the small F103C8 (64 KB flash, 20 KB RAM), but with only 2 KB of RAM and less than 4 KB of flash to spare. That is too tight to grow. |
+| Chip | STM32H5 or F4 for the arm | An F103 runs it too, even the small F103C8 (64 KB flash, 20 KB RAM), but with only 2 KB of RAM and 2 KB of flash to spare. That is too tight to grow. |
 | Name | Not "pico-ros" | Pico-ROS is an existing library, and this project uses it. |
 
 ## 3. Architecture
@@ -76,7 +76,7 @@ flowchart LR
 
 | Central computer decides | Arm decides |
 |---|---|
-| Which object, and in what order | How to pick: open, rise, cross, descend, grip, check, lift |
+| Which object, and in what order | How to pick: raise the arm if it lies stretched out or tilted, open, rise, cross, descend, grip, check, lift |
 | Where it is, in the arm's base frame (camera to arm transform) | Joint angles, path and speed |
 | Whether to try again, or do something else | Opening and lift threshold from an explicit preset |
 | Obstacles: the arm knows of none | When a pick has failed: empty grip, lost object, blocked joint |
@@ -178,7 +178,7 @@ float32 progress               # 0..1
 | A joint is blocked for 15 s | `ABORTED`, "timed out" |
 | Servo power is cut, or a servo stops answering | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
 | An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset |
-| The hand cannot rise to the crossing height from where it is | `ABORTED`, "path leaves the workspace", before the arm moves |
+| The object is so high (from about 25 cm in the simulator) that the hand cannot get above it from where it is | `ABORTED`, "path leaves the workspace", before the arm moves |
 | Cancel | `CANCELED`. The controller requests the measured pose, so a blocked or pushed arm lets go. A closed hand stays closed |
 | Cable out in mid-pick | The arm disappears from ROS after 2 s. Once it is visible again, ask for the result again and you get it. A request sent while the arm is away is never answered |
 | Arm reset in mid-pick | The result comes back as "unknown goal" |
@@ -297,11 +297,11 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 ### M2. Real servos
 
-- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`). Raise the 15 s limit there as well: the longest way around the base then takes about 26 s.
+- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`). Raise the 15 s limit there to 40 s, because the longest approach then takes about 36 s.
 - Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
 - Put joint limits, directions and zero offsets in that file. Measure your arm and set the lengths at the top of `arm/arm.c`. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; `test/arm_test.c` checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it. No command runs more than 0.2 rad (`MAX_AHEAD`) ahead of its joint, so a blocked joint does not leap when it comes free.
-- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion.
+- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`. With the simulator's lengths that never touches the table; check that pose, and the way there, with yours.
 - Return `false` from `board_servo_read()` until every servo has answered once, when one stops answering, and while servo power is off, also when the emergency stop has cut it. That is how the controller learns that its last command is void. If an encoder keeps working without servo power, the driver has to look at the power too. With PWM servos, also stop the pulses: the timer goes on repeating the last one.
 - Ask each servo at least 200 times per second. Below 100, a joint that somebody pushes may look like one with a failed encoder. Do not filter the angles: a filter hides the leap that gives a wrong one away. If the servos have a speed limit of their own, set it to 5 rad/s. `servo_task` relies on no joint being faster, and then no fault can make the arm hit harder.
 - Does a joint settle beside its command? Then `servo_task` needs a correction for such steady errors (in `pick_task` it would only work during a pick), because a pick times out when the hand comes to rest more than 3 mm beside its goal. For the yaw or the shoulder that is 0.7° at 23 cm, and 0.5° at 33 cm. A wider tolerance would only close the hand beside the object.
@@ -371,13 +371,13 @@ Almost all of these cost a failure during development. The code already handles 
 
 ## 9. Measured numbers
 
-Historical emulation results from before the control changes. Remeasure timing, memory and the expanded joint target on each target. The emulator counts instructions rather than cycles.
+Emulation results. The flash size and the fixed RAM are those of the current controller, everything else is from before the control changes. Remeasure timing, memory and the expanded joint target on each target. The emulator counts instructions rather than cycles.
 
 | What | Result |
 |---|---|
 | OS core (`core/rt.c`, Cortex-M3) | 300 bytes flash, 12 bytes RAM |
-| Whole firmware, with simulator and log text | 60 KB flash on M3 with link-time optimisation, 69 to 70 KB on the others without |
-| RAM on an F103 | about 18,500 of 20,480 bytes: 15,388 fixed (11,264 of them the ROS memory pool) and up to 3,100 of stack |
+| Whole firmware, with simulator and log text | 62 KB flash on M3 with link-time optimisation, 70 to 71 KB on the others without |
+| RAM on an F103 | about 18,600 of 20,480 bytes: 15,500 fixed (11,264 of them the ROS memory pool) and up to 3,100 of stack |
 | ROS memory pool in use | up to 10,504 bytes in normal work, 11,880 when flooded with the longest messages |
 | Publish / read a 20-byte topic | 17 / 23 instructions on M3, 17 / 13 on M4F |
 | Joint angles for a position (`arm_ik`) | 7,375 instructions on M3, 535 on M4F |

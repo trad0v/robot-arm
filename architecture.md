@@ -73,9 +73,10 @@ The preset must be `bolt`, `cup` or `generic`. Only the companion will resolve n
 | Finding | Change or remaining work |
 |---|---|
 | A second pick could drop a held part | Check for an unloaded hand at admission and again before opening. Reject missing or invalid force samples. |
-| A point below the simulated table could pass inverse kinematics | Refuse negative Z. Abort if the initial vertical rise is impossible. Swept-volume collision checking is still needed. |
+| A point below the simulated table could pass inverse kinematics | Refuse negative Z. Swept-volume collision checking is still needed. |
 | One missing joint sample became the command, and servo power came back to an old one | Send nothing while a joint is unknown and end the pick. Start again from the measured pose. The hardware driver must say when servo power is off. |
 | A failed encoder could send the arm to a wrong pose | Do not use an angle that the joint cannot have, and stand still. If that lasts, refuse goals until a reset. |
+| Turning a tilted tool upright on the spot could drive it into the table | Raise the arm to a fixed ready pose first: the shoulder, then all joints together. Do the same when the hand is too far out to rise from where it is. |
 | A straight path between two reachable points often ran through the base | Change radius, yaw and height in proportion. The hand then swings around the base at crossing height, so keep that arc clear. |
 | A timeout left an active drive target | On cancellation or fault, publish measured joint angles. A closed hand keeps its command. |
 | Cable loss can leave the client unsure of the outcome | The controller continues locally. Query the same UUID after reconnecting. Only the latest accepted goal survives. A reset loses it. Reconcile the grip before retrying. |

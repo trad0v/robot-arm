@@ -147,6 +147,7 @@ void servo_task(void) {
 
 /* ---- pick task: the sequence the central computer does not need to know about ---- */
 #define HOVER   0.08f                                          /* approach and lift height, metres */
+#define RAISE_STEP (10.0f * JOINT_STEP)                        /* per 10 ms step: as fast as servo_task goes */
 
 /* Simulator opening (m) and lift threshold (N). This is not force regulation. */
 static const struct { const char *name; float open, force; } presets[] = {
@@ -207,6 +208,26 @@ static vec3_t towards_point(vec3_t from, vec3_t to, float step) {
     return (vec3_t){ r * cosf(yaw), r * sinf(yaw), from.z + dz * k };
 }
 
+/* The hand high, close to the base and pointing straight down. The shoulder first and then all joints together, the arm gets
+   there from any pose without touching the table: tried from 1,500 poses in which it could lie there. */
+static joints_t ready_pose(const joint_state_t *now) {
+    return (joints_t){ .q = { fmaxf(0.1f - YAW_MAX, fminf(YAW_MAX - 0.1f, now->q[0])), 1.4f, -1.7f, 0.3f - HALF_PI }, .grip = now->grip };
+}
+
+static bool high_enough(vec3_t tip, float z) { return tip.z >= z - 0.001f; }
+static bool way_up(vec3_t tip, float z) {                      /* can the hand go straight up to this height? */
+    joints_t unused;
+    return high_enough(tip, z) || arm_ik((vec3_t){ tip.x, tip.y, z }, 0.0f, &unused);
+}
+
+/* Is this the pose in which a path would pass here? Not if the tool is tilted, for example, or the elbow hangs down. */
+static bool path_pose(const float q[4]) {
+    joints_t same;
+    if (!arm_ik(arm_fk(q), 0.0f, &same)) return false;
+    for (int i = 0; i < 4; i++) if (fabsf(same.q[i] - q[i]) > 0.1f) return false;
+    return true;
+}
+
 void pick_task(void) {
     static const float progress[] = { [PICK_APPROACH] = 0.1f, [PICK_DESCEND] = 0.4f, [PICK_GRIP] = 0.7f, [PICK_LIFT] = 0.9f,
                                       [PICK_DONE] = 1.0f, [PICK_FAILED] = 0.0f, [PICK_CANCELED] = 0.0f };
@@ -214,6 +235,9 @@ void pick_task(void) {
     static pick_status_t st;
     static vec3_t tip;                                         /* moving set-point: where the hand should be by now */
     static uint32_t since;                                     /* steps in this phase */
+    static joints_t ready;
+    static bool raising;                                       /* on the way to the ready pose, before the path begins */
+    static float lying;                                        /* the angle of the shoulder before that */
     pick_cmd_t cmd;
     joint_state_t now;
     joints_t out;
@@ -229,9 +253,18 @@ void pick_task(void) {
             stop_at(&now, &st, PICK_FAILED, "gripper not empty or force unavailable");
             return;
         }
-        /* Start below the wrist, where the fingertips are once the tool points straight down. The first step turns it there. */
-        tip = arm_fk((float[4]){ now.q[0], now.q[1], now.q[2], -HALF_PI - now.q[1] - now.q[2] });
         since = 0;
+        /* Turning a tilted tool on the spot could push the fingertips into the table, and from far out there is no way up.
+           In both cases raise the arm first. */
+        tip = arm_fk(now.q);
+        raising = !path_pose(now.q) || !way_up(tip, job.at.z + HOVER);
+        ready = ready_pose(&now);
+        lying = now.q[1];
+        if (raising) tip = arm_fk(ready.q);
+        if (!way_up(tip, job.at.z + HOVER)) {
+            stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
+            return;
+        }
     }
     if (st.phase == PICK_IDLE || st.phase >= PICK_DONE) return;
 
@@ -253,18 +286,26 @@ void pick_task(void) {
     if (joint_target_read(&prior))                               /* a joint fell behind: wait for it, so the hand stays on its line */
         for (int i = 0; i < 4; i++) if (fabsf(prior.pose.q[i] - now.q[i]) > MAX_LAG) speed = 0.0f;
 
-    vec3_t next = goal, up = { tip.x, tip.y, goal.z };         /* rise before crossing, not to sweep along the table */
-    if (st.phase == PICK_APPROACH && tip.z < goal.z - 0.001f) {
-        if (!arm_ik(up, grip, &out)) {
+    if (raising) {
+        const float *from = moving ? prior.pose.q : now.q;
+        /* The shoulder first. It takes the hand off the table; the others could push it in if they were faster. */
+        bool low = now.q[1] < fminf(lying + 0.2f, ready.q[1] - 0.1f);
+        for (int i = 0; i < 4; i++) out.q[i] = towards(from[i], ready.q[i], low && i != 1 ? 0.0f : RAISE_STEP);
+        float way = distance(arm_fk(from), arm_fk(out.q)), part = way > speed ? speed / way : 1.0f;
+        raising = false;
+        for (int i = 0; i < 4; i++) {
+            out.q[i] = from[i] + part * (out.q[i] - from[i]);  /* stretched out, the hand would be too fast: turn less */
+            if (fabsf(ready.q[i] - out.q[i]) > 0.001f) raising = true;
+        }
+        out.grip = ready.grip;                                 /* open the fingers later, clear of the table */
+    } else {
+        vec3_t next = goal;
+        if (st.phase == PICK_APPROACH && !high_enough(tip, goal.z)) next = (vec3_t){ tip.x, tip.y, goal.z };   /* rise before crossing, not to sweep along the table */
+        tip = towards_point(tip, next, speed);
+        if (!arm_ik(tip, grip, &out)) {
             stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
             return;
         }
-        next = up;
-    }
-    tip = towards_point(tip, next, speed);
-    if (!arm_ik(tip, grip, &out)) {
-        stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
-        return;
     }
 
     if (st.phase >= PICK_GRIP && !(now.grip_force >= 0.0f && isfinite(now.grip_force))) {
@@ -272,7 +313,7 @@ void pick_task(void) {
         return;
     }
     pick_phase_t before = st.phase;
-    bool there = distance(arm_fk(now.q), goal) < 0.003f;
+    bool there = !raising && distance(arm_fk(now.q), goal) < 0.003f;
     switch (st.phase) {
     case PICK_APPROACH: if (there && now.grip > job.open_width - 0.002f) st.phase = PICK_DESCEND; break;
     case PICK_DESCEND:  if (there) st.phase = PICK_GRIP; break;
