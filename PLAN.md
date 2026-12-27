@@ -216,7 +216,7 @@ test/        arm_test.c              the arm logic on a PC, with simulated servo
              speed.c                 instruction counts
              trace.c                 host CSV traces for the architecture diagrams
              rig.py cable.py         emulated board, pluggable cable, ROS 2 router
-             acceptance.py           27 checks through the normal ROS 2 action client
+             acceptance.py           29 checks through the normal ROS 2 action client
 third_party/  fetch.sh changes.patch  Pico-ROS 3519af8 with zenoh-pico 1.9.0 and Micro-CDR, plus our changes
 ros_ws/      src/arm_msgs            the Pick action and companion interface definitions
 tools/       export_plan.py          writes the single-file form of this plan (add new files to its list)
@@ -260,7 +260,7 @@ Do them in order. Each has a test that passes or fails; do not start the next on
 
 ### M0. Reproduce the starting point (no hardware)
 
-Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (135 checks).
+Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (145 checks).
 
 ### M1. A real board, still with the simulated arm
 
@@ -269,7 +269,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 - Copy `boards/stm32f405` to a folder for your board. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
 - Check that the interrupt lines in `app/main.c` (20 and 21) are not used by anything else on your chip.
 - Add a watchdog that only `servo_task` feeds, so a hung control loop resets the chip.
-- Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset.
+- Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset. Keep `test/cable.py` in between and let it open that port instead of the board's socket, because a person cannot damage a chosen message.
 
 **Done when** a pin toggled in `servo_task` shows 1 ms on an oscilloscope while ROS commands arrive, all acceptance checks pass over the real cable, and the arm is visible in ROS again after each of 20 cable pulls and 20 resets.
 
@@ -331,6 +331,7 @@ Almost all of these cost a failure during development. The code already handles 
 | The arm vanishes from ROS when nothing is happening | Pico-ROS's own loop sends a sign of life only when a message arrives | Own loop, `service_link()` |
 | A pulled cable goes unnoticed for a minute | The router's default lease is 60 s | Start the router with `lease=2000` |
 | Crash after reconnecting | The memory pool is emptied for each new connection, so old Zenoh handles point into nowhere | `pick_action_start()` clears and declares everything again |
+| The arm stays away after the cable is put back, or it is visible but deaf (found with a cable that damages or loses one message) | A disturbed handshake ends when `zp_clock_elapsed_ms_since()` gives 0. Ours gave 49 days once the limit had passed. zenoh-pico also took any message for the router's last answer | It gives 0 for a moment that has passed, as in zenoh-pico's own ports, and `changes.patch` makes the handshake fail, so the arm tries again. One case is left: if a whole message of the arm is lost in the 25 ms after the handshake, the router never learns of one service, and neither side notices. Pull the cable for more than 3 s then |
 | Fault with CFSR 00080000 | A float was used before the floating-point unit was on | `Reset_Handler` switches it on first |
 | Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only in `EMULATED` builds |
 | `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |

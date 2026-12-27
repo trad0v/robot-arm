@@ -176,7 +176,11 @@ unsigned long z_clock_elapsed_ms(z_clock_t *t) { return rt_ms() - (t->tv_sec * 1
 unsigned long z_clock_elapsed_us(z_clock_t *t) { return z_clock_elapsed_ms(t) * 1000u; }
 unsigned long z_clock_elapsed_s(z_clock_t *t) { return z_clock_elapsed_ms(t) / 1000u; }
 void z_clock_advance_ms(z_clock_t *c, unsigned long ms) { uint32_t t = c->tv_sec * 1000u + c->tv_nsec / 1000000u + ms; *c = (z_clock_t){ t / 1000u, (t % 1000u) * 1000000u }; }
-unsigned long zp_clock_elapsed_ms_since(z_clock_t *t, z_clock_t *epoch) { return (t->tv_sec - epoch->tv_sec) * 1000u + t->tv_nsec / 1000000u - epoch->tv_nsec / 1000000u; }
+/* 0 when t comes before epoch, as in zenoh-pico's own ports: the handshake gives up when no time is left, and only then. */
+unsigned long zp_clock_elapsed_ms_since(z_clock_t *t, z_clock_t *epoch) {
+    int32_t ms = (int32_t)((t->tv_sec - epoch->tv_sec) * 1000u + t->tv_nsec / 1000000u - epoch->tv_nsec / 1000000u);
+    return ms > 0 ? (unsigned long)ms : 0;
+}
 z_result_t z_sleep_ms(size_t ms) { uint32_t t0 = rt_ms(); while (rt_ms() - t0 < ms) {} return _Z_RES_OK; }
 uint8_t z_random_u8(void) { return (uint8_t)(board_random() >> 24); }
 uint16_t z_random_u16(void) { return (uint16_t)(board_random() >> 16); }

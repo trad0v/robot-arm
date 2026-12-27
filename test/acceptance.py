@@ -77,6 +77,9 @@ until(lambda: 'link lost' in rig.log()[-1], 5); rig.cable_in()
 back = until(arm.server_is_ready, 8); check('cable in: ROS sees the arm again', back is not None, f'{back or 0:.1f} s')
 r = result(h); check('cable in: the result of that pick is still there', is_ok(r), text(r))
 check('cable in: retained load blocks a new pick', rejected(send(BOLT)))
+for fault in ('damage 1', 'lose 2'):                  # the plug bounces: one of the router's two answers in the handshake arrives damaged, or not at all
+    rig.cable_out(); until(lambda: 'link lost' in rig.log()[-1], 5); rig.cable_in(fault)
+    back = until(lambda: rejected(wait(arm.send_goal_async(goal(BOLT)), 0.5)), 10); check(f'cable in, {fault}: the arm answers again', back is not None, f'{back or 0:.1f} s')
 
 # ---- board reset in the middle of a pick ----
 fresh_fixture()
