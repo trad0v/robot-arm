@@ -76,6 +76,10 @@ build/arm_test: test/arm_test.c test/sim.c arm/arm.c arm/arm.h core/rt.h Makefil
 	@mkdir -p build
 	@$(CC_pc) $(STRICT) $(DEF) -Icore -Iarm $(filter %.c,$^) -lm -o $@
 
+build/sample: simulation/sample.c test/sim.c arm/arm.c arm/arm.h core/rt.h Makefile
+	@mkdir -p build
+	@gcc -std=gnu11 -O2 $(INC) $(filter %.c,$^) -lm -o $@
+
 # ---- tests without ROS ----
 # -icount shift=0 makes one instruction last one nanosecond, so results repeat exactly
 QEMU := timeout 60 qemu-system-arm -nographic -monitor none -serial null -icount shift=0 -semihosting-config enable=on,target=native
@@ -91,6 +95,16 @@ check-types: port/zenoh_generic_config.h
 	@$(CC_f405) -UEMULATED $(DEF) $(INC) -c boards/stm32f405/board.c -o /dev/null 2>&1 | grep -m1 -o 'Real board: add.*'
 	@echo "== a wrong message type is a compile error"; printf '#include "arm.h"\nvoid f(void) { joints_t j = {0}; pick_cmd_publish(&j); }\n' \
 	  | $(CC_m3) $(STRICT) $(DEF) $(INC) -x c -c - -o /dev/null 2>&1 | grep 'error:.*incompatible pointer type'
+# gazebo/pick.txt is a recorded pick. The comparison fails when the controller no longer moves like that.
+# Columns are mm, N and radians, and compilers differ in the last digit.
+check: $(if $(wildcard simulation/sample.c),check-simulators)    # arm-os-plan.md leaves the simulators out
+.PHONY: check-simulators
+check-simulators: build/sample
+	@echo "== the simulators"; python3 simulation/test_bridge.py && python3 gazebo/replay.py --check
+	@./$< > build/pick.txt || { echo "the pick in simulation/sample.c does not succeed any more"; exit 1; }
+	@paste -d ' ' build/pick.txt gazebo/pick.txt | awk 'NF != 24 || /nan/ { bad = 1 } \
+	  { for (i = 1; i <= 12; i++) { d = $$i - $$(i + 12); if (d > 0.01 || d < -0.01) bad = 1 } } \
+	  END { print "gazebo/pick.txt is " (bad ? "out of date. If the new motion is right: cp build/pick.txt gazebo/pick.txt" : "up to date"); exit bad }'
 check-speed-m3: build/m3/speed.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/speed_m3.txt 2>&1; echo "== Cortex-M3"; cat build/speed_m3.txt; grep -q pick_task build/speed_m3.txt
 check-speed-m4f: build/m4f/speed.elf
