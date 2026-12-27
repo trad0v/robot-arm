@@ -18,7 +18,8 @@ TOPIC_STORAGE(joint_target); TOPIC_STORAGE(joint_state);
 bool arm_ik(vec3_t p, float grip, joints_t *out) {
     float r = sqrtf(p.x * p.x + p.y * p.y), h = p.z + TOOL - BASE_H, yaw = atan2f(p.y, p.x);
     float c = (r * r + h * h - L1 * L1 - L2 * L2) / (2.0f * L1 * L2);
-    if (!(c >= -BEND && c <= BEND) || r < R_MIN || fabsf(yaw) > YAW_MAX) return false;   /* written so that NaN fails too */
+    if (!(c >= -BEND && c <= BEND) || fabsf(yaw) > YAW_MAX) return false;   /* written so that NaN fails too */
+    if (r < R_MIN - 1e-5f) return false;                       /* 0.01 mm of play: a path along this edge has rounding errors */
     float elbow = -acosf(c);
     float shoulder = atan2f(h, r) - atan2f(L2 * sinf(elbow), L1 + L2 * c);
     if (shoulder < 0.0f || shoulder > 2.6f) return false;
@@ -192,12 +193,26 @@ static void stop_at(const joint_state_t *now, pick_status_t *st, pick_phase_t ph
 
 static float distance(vec3_t a, vec3_t b) { a.x -= b.x; a.y -= b.y; a.z -= b.z; return sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); }
 
+/* Move `from` at most `step` metres towards `to`: up and down in a straight line, sideways around the base and not across it.
+   Radius, yaw and height change in proportion. Seen that way the workspace has no dents, so between two points that the arm
+   can reach it can reach the whole path. A straight line would often cut through the base, or pass behind it. */
+static vec3_t towards_point(vec3_t from, vec3_t to, float step) {
+    float r = hypotf(from.x, from.y), yaw = atan2f(from.y, from.x);
+    float dr = hypotf(to.x, to.y) - r, dyaw = atan2f(to.y, to.x) - yaw, dz = to.z - from.z;
+    float side = dyaw * r, left = sqrtf(dr * dr + side * side + dz * dz);
+    if (left <= step) return to;
+    float k = step / left;
+    r = fmaxf(r + dr * k, R_MIN);                              /* along this edge, the rounding errors of many steps would add up */
+    yaw += dyaw * k;
+    return (vec3_t){ r * cosf(yaw), r * sinf(yaw), from.z + dz * k };
+}
+
 void pick_task(void) {
     static const float progress[] = { [PICK_APPROACH] = 0.1f, [PICK_DESCEND] = 0.4f, [PICK_GRIP] = 0.7f, [PICK_LIFT] = 0.9f,
                                       [PICK_DONE] = 1.0f, [PICK_FAILED] = 0.0f, [PICK_CANCELED] = 0.0f };
     static pick_cmd_t job;
     static pick_status_t st;
-    static vec3_t tip;                                         /* moving set-point for straight-line motion */
+    static vec3_t tip;                                         /* moving set-point: where the hand should be by now */
     static uint32_t since;                                     /* steps in this phase */
     pick_cmd_t cmd;
     joint_state_t now;
@@ -246,8 +261,7 @@ void pick_task(void) {
         }
         next = up;
     }
-    float left = distance(next, tip), k = left > speed ? speed / left : 1.0f;
-    tip = (vec3_t){ tip.x + (next.x - tip.x) * k, tip.y + (next.y - tip.y) * k, tip.z + (next.z - tip.z) * k };
+    tip = towards_point(tip, next, speed);
     if (!arm_ik(tip, grip, &out)) {
         stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
         return;

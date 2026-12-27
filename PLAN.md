@@ -31,7 +31,7 @@ A prompt to give with it:
 2. Every topic has one writer. Publish with a pointer; the topic copies the message. Never store a pointer you were given.
 3. Tasks never wait. No delays, printing, memory allocation or link access in a task. Anything slow belongs in the background loop.
 4. Only the ROS link allocates memory, and only from its own fixed pool.
-5. New behaviour comes with a test: what the arm does in `test/arm_test.c` (runs in under a second), what ROS sees in `test/acceptance.py` (real ROS 2).
+5. New behaviour comes with a test: what the arm does in `test/arm_test.c` (runs in a few seconds), what ROS sees in `test/acceptance.py` (real ROS 2).
 6. After every change run `make -j4`, `make -j4 -O check` and `make -j4 -O acceptance`.
 7. Do not tidy away the odd-looking lines listed in section 8. Each one is there for a reason that is easy to miss.
 
@@ -178,7 +178,7 @@ float32 progress               # 0..1
 | A joint is blocked for 15 s | `ABORTED`, "timed out" |
 | Servo power is cut, or a servo stops answering | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
 | An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset |
-| The way there crosses the edge of the workspace | `ABORTED`, "path leaves the workspace" |
+| The hand cannot rise to the crossing height from where it is | `ABORTED`, "path leaves the workspace", before the arm moves |
 | Cancel | `CANCELED`. The controller requests the measured pose, so a blocked or pushed arm lets go. A closed hand stays closed |
 | Cable out in mid-pick | The arm disappears from ROS after 2 s. Once it is visible again, ask for the result again and you get it. A request sent while the arm is away is never answered |
 | Arm reset in mid-pick | The result comes back as "unknown goal" |
@@ -297,7 +297,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 ### M2. Real servos
 
-- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`).
+- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`). Raise the 15 s limit there as well: the longest way around the base then takes about 26 s.
 - Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
 - Put joint limits, directions and zero offsets in that file. Measure your arm and set the lengths at the top of `arm/arm.c`. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; `test/arm_test.c` checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it. No command runs more than 0.2 rad (`MAX_AHEAD`) ahead of its joint, so a blocked joint does not leap when it comes free.
