@@ -53,7 +53,7 @@ SETTINGS = {
     "m3": ["CPU_HZ=25000000u"],
     "m4f": ["CPU_HZ=25000000u"],
     "m33": ["CPU_HZ=20000000u", "UART1_BASE=0x50201000u", "UART1_IRQ=35"],
-    "f405": ["CPU_HZ=168000000u"],
+    "f405": ["CPU_HZ=168000000u", "EMULATED"],
 }
 
 MEMORY = {
@@ -72,7 +72,7 @@ cc_library(
     additional_linker_inputs = ["boards/sections.ld"] + select({"//platforms:is_" + b: [f] for b, f in MEMORY.items()}),
     alwayslink = True,
     copts = COPTS,
-    defines = ["EMULATED"] + select({"//platforms:is_" + b: d for b, d in SETTINGS.items()}),
+    defines = select({"//platforms:is_" + b: d for b, d in SETTINGS.items()}),
     linkopts = select({"//platforms:is_" + b: ["-T$(location %s)" % f] for b, f in MEMORY.items()}) + ["-T$(location boards/sections.ld)"],
     deps = [":board_header", ":core", ":port"],
 )

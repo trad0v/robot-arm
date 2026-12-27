@@ -13,7 +13,7 @@ M4F := $(ARM) -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 CC_m3   := $(ARM) -flto=auto -mcpu=cortex-m3 -DCPU_HZ=25000000u -DPORT_POOL_BYTES=11264u   # link-time optimisation makes it fit the 64 KB of an STM32F103C8
 CC_m4f  := $(M4F) -DCPU_HZ=25000000u
 CC_m33  := $(ARM) -mcpu=cortex-m33 -mfpu=fpv5-sp-d16 -mfloat-abi=hard -DCPU_HZ=20000000u -DUART1_BASE=0x50201000u -DUART1_IRQ=35
-CC_f405 := $(M4F) -DCPU_HZ=168000000u
+CC_f405 := $(M4F) -DCPU_HZ=168000000u -DEMULATED          # leave EMULATED out for a real board: its file then says what is missing
 CC_pc   := gcc -g -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -DCPU_HZ=1u -DPORT_POOL_BYTES=49152u
 LD_m3   := boards/mps2/f103c8.ld
 LD_m4f  := boards/mps2/f103cb.ld
@@ -30,7 +30,7 @@ VARIANTS := $(CHIPS) pc
 # ---- what goes in ----
 INC := -Icore -Iarm -Iros -Iport -Iboards -isystem $(P)/src -isystem $(Z)/include -isystem $(U)/include -isystem $(P)/thirdparty/config
 # _ZP_EXECUTOR_MAX_NUM_FUTURES must equal Z_RUNTIME_MAX_TASKS in port/zenoh_generic_config.h, or connecting never returns
-DEF := -std=gnu11 -DZENOH_GENERIC -DZENOH_LOG_LEVEL=0 -D_ZP_EXECUTOR_MAX_NUM_FUTURES=8 -DNDEBUG -DEMULATED
+DEF := -std=gnu11 -DZENOH_GENERIC -DZENOH_LOG_LEVEL=0 -D_ZP_EXECUTOR_MAX_NUM_FUTURES=8 -DNDEBUG
 STRICT := -Wall -Wextra -Wno-override-init -Werror=incompatible-pointer-types -Werror=implicit-function-declaration
 APP := arm/arm ros/pick_action port/port app/main test/sim
 # all of zenoh-pico except its operating-system layers and its serial framing, which port/port.c replaces
@@ -87,6 +87,8 @@ check-frames: build/frame_test
 check-topics: build/m3/stress.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/stress.txt 2>&1; echo "== topics under stress"; cat build/stress.txt; grep -q '^PASSED' build/stress.txt
 check-types: port/zenoh_generic_config.h
+	@echo "== the F405 board file is not ready for a real board, and says so"
+	@$(CC_f405) -UEMULATED $(DEF) $(INC) -c boards/stm32f405/board.c -o /dev/null 2>&1 | grep -m1 -o 'Real board: add.*'
 	@echo "== a wrong message type is a compile error"; printf '#include "arm.h"\nvoid f(void) { joints_t j = {0}; pick_cmd_publish(&j); }\n' \
 	  | $(CC_m3) $(STRICT) $(DEF) $(INC) -x c -c - -o /dev/null 2>&1 | grep 'error:.*incompatible pointer type'
 check-speed-m3: build/m3/speed.elf

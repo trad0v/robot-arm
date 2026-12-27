@@ -266,7 +266,7 @@ Run everything in section 6. **Done when** `check` succeeds and `acceptance` pri
 
 This proves the chip, the clock and the ROS link before anything can move.
 
-- Copy `boards/stm32f405` to a folder for your board. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
+- Copy `boards/stm32f405` to a folder for your board, and its lines in the `Makefile` without `-DEMULATED`. The compiler then stops until you have written what a real board needs. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
 - Check that the interrupt lines in `app/main.c` (20 and 21) are not used by anything else on your chip.
 - Add a watchdog that only `servo_task` feeds, so a hung control loop resets the chip.
 - Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset.
@@ -332,7 +332,7 @@ Almost all of these cost a failure during development. The code already handles 
 | A pulled cable goes unnoticed for a minute | The router's default lease is 60 s | Start the router with `lease=2000` |
 | Crash after reconnecting | The memory pool is emptied for each new connection, so old Zenoh handles point into nowhere | `pick_action_start()` clears and declares everything again |
 | Fault with CFSR 00080000 | A float was used before the floating-point unit was on | `Reset_Handler` switches it on first |
-| Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only in `EMULATED` builds |
+| Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only the board files for the emulator use it: `mps2`, and `stm32f405` with `EMULATED` |
 | `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |
 | Serial bytes lost (seen coming, not suffered) | A task has the same priority as the serial interrupt, or a higher one | Priority 1 is kept for the serial interrupt |
 | The arm leaps on some paths | Above the base, behind the base, and at full stretch a small step of the hand needs a large joint move | `arm_ik()` refuses those places, and the path waits for a joint that falls behind |
