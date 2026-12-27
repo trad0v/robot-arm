@@ -60,12 +60,16 @@ build/$(1)/%.elf: $(LD_$(1)) $(if $(LD_$(1)),boards/sections.ld)
 endef
 $(foreach v,$(VARIANTS),$(eval $(call variant,$(v))))
 
-port/zenoh_generic_config.h: port/make_config.py $(P)/.patched
+port/zenoh_generic_config.h: port/make_config.py build/library
 	python3 port/make_config.py $(Z)
-# a missing, incomplete or outdated library stops make here, and after a new fetch everything that uses it is compiled again
-$(P)/.patched: third_party/changes.patch third_party/fetch.sh $(if $(wildcard $(P)/.patched),,no-library)
-	@[ -e $(P) ] || { echo "$(P) is missing: run make fetch"; exit 1; }
-	@bash third_party/fetch.sh
+	@sed 's|.*|/* made from & */|' build/library >> $@
+# The marker of the library that build/ was made with: its commit and our patch. Every build compares it, also with the one in the
+# header above, and by content, because the date of a restored copy says nothing. Without the right marker make stops here. After a
+# new one, everything that uses the library is compiled again. Nobody notices changes that you make by hand in the library.
+# The + lets a dry run (make -n) look as well, or it would always announce a complete build.
+build/library: always
+	+@bash third_party/fetch.sh --check
+	+@mkdir -p build; cmp -s $(P)/.patched $@ && grep -qsFf $@ port/zenoh_generic_config.h || cp $(P)/.patched $@
 
 # no-sanitize=shift: zenoh-pico's own serial.c, used here as the reference, shifts a byte into the sign bit
 build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) port/zenoh_generic_config.h Makefile
@@ -90,6 +94,20 @@ check-frames: build/frame_test
 	@echo "== serial framing"; ./$<
 check-topics: build/m3/stress.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/stress.txt 2>&1; echo "== topics under stress"; cat build/stress.txt; grep -q '^PASSED' build/stress.txt
+check: check-library
+.PHONY: check-library
+# In a copy of its own. The header is made once, not again after a new date, but again if it is from another library. Then a wrong marker
+# stops make, newer and older than everything.
+COPY := MAKEFLAGS= make -C build/copy port/zenoh_generic_config.h
+check-library: build/library
+	@echo "== a library that does not belong to this commit stops make, whatever its date is"
+	@rm -rf build/copy; mkdir -p build/copy/port build/copy/$(P); cp Makefile build/copy; cp port/make_config.py build/copy/port
+	@cp third_party/fetch.sh third_party/changes.patch build/copy/third_party; ln -s ../../../../$(P)/thirdparty build/copy/$(P)
+	@cp $(P)/.patched build/copy/$(P); $(COPY) | grep -q make_config
+	@touch build/copy/$(P)/.patched; ! $(COPY) | grep make_config
+	@sed -i 's/made from ./made from another /' build/copy/port/zenoh_generic_config.h; $(COPY) | grep -q make_config
+	@echo "another commit" > build/copy/$(P)/.patched; for date in now 2001-01-01; do touch -d $$date build/copy/$(P)/.patched; \
+	  ! $(COPY) > build/copy.txt 2>&1 && grep 'not the version' build/copy.txt || exit 1; done
 check-types: port/zenoh_generic_config.h
 	@echo "== the F405 board file is not ready for a real board, and says so"
 	@$(CC_f405) -UEMULATED $(DEF) $(INC) -c boards/stm32f405/board.c -o /dev/null 2>&1 | grep -m1 -o 'Real board: add.*'
@@ -118,5 +136,5 @@ accept-%: build/%/arm.elf
 
 fetch:
 	bash third_party/fetch.sh
-.PHONY: all check acceptance fetch check-types no-library
+.PHONY: all check acceptance fetch check-types always
 .SECONDARY:
