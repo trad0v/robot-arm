@@ -184,6 +184,7 @@ ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, 
 - Each has the Zenoh key `<domain>/<name>/<type>_/RIHS01_<hash>`, for example `0/arm/pick/_action/send_goal/arm_msgs::action::dds_::Pick_SendGoal_/RIHS01_9452…`. Pico-ROS adds the trailing `_` and `RIHS01_`. It puts the node name in front of service names, but not in front of topic names.
 - A payload is CDR: the four bytes `00 01 00 00`, then the fields in little-endian order. Each number is aligned to its own size, **counted from after those four bytes**. A string is a 32-bit length that includes the final zero, then the characters and the zero.
 - A reply repeats the sequence number and client id from the request's 33-byte attachment (`answer()` does it), or ROS drops the reply.
+- A goal is answered first and handed to the arm after that. If the answer cannot be sent, or the memory pool runs out while sending it, the arm stays where it is.
 - `get_result` is answered when the pick ends, not when it is asked. Keep the query, answer it later, then drop it; dropping tells the client that the answer is complete.
 - The arm does not know ROS time. Ignore the source time stamp that ROS shows for its messages.
 
@@ -211,6 +212,7 @@ port/        port.h port.c           memory pool, serial framing and clock for z
 app/         main.c                  task table and background loop
 boards/      board.h startup.h ...   mps2 (emulated M3, M4F, M33), stm32f405, pc
 test/        arm_test.c              the arm logic on a PC, with simulated servos (sim.c)
+             action_test.c           the action server when an answer cannot be sent
              frame_test.c            serial framing against zenoh-pico's own
              stress.c fasttick.c     topics under constant interruption
              speed.c                 instruction counts
