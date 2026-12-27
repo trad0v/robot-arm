@@ -33,26 +33,104 @@ vec3_t arm_fk(const float q[4]) {
 /* ---- servo task: fastest, never waits for anyone ---- */
 #define JOINT_STEP 0.002f                                      /* per 1 ms: 2 rad/s */
 #define GRIP_STEP  0.0002f                                     /* per 1 ms: 0.2 m/s */
+#define EMPTY_GRIP 0.001f                                      /* metres: closer than this, there is nothing between the fingers */
+#define SILENT_MS  20u                                         /* no answer for this long: the servos may have been without power.
+                                                                  Afterwards, the joints have to answer for this long without a jump */
+#define WRONG_MS   100u                                        /* an impossible angle for this long: the encoder has failed.
+                                                                  An opening that leaps to 0 has to last this long, too */
+#define APART      0.005f                                      /* metres: fingers that far further open than before a power cut were pulled apart */
+#define JUMP       0.05f                                       /* radians: an angle this far from where the joint can be is impossible */
+#define TURN       0.005f                                      /* radians per ms: no joint turns faster */
+#define MAX_LAG    0.1f                                        /* radians: pick_task waits for a joint that is further behind */
 static float towards(float from, float to, float step) { return from + fmaxf(-step, fminf(step, to - from)); }
 
+static bool joints_known(const joint_state_t *now) {
+    for (int i = 0; i < 4; i++) if (!isfinite(now->q[i])) return false;
+    return isfinite(now->grip);
+}
+
+/* Stop in this pose. A jam, or someone who pushes the arm away, leaves the command far from the joints: drop it, so that the
+   arm lets go. Closing fingers keep their command, because they may hold something, unless they have met. */
+static void hold(joints_t *cmd, const float q[4], float grip) {
+    memcpy(cmd->q, q, sizeof cmd->q);
+    if (grip < EMPTY_GRIP || grip < cmd->grip) cmd->grip = grip;
+}
+
 void servo_task(void) {
-    static joints_t cmd;
-    static bool started;
+    static joints_t cmd = { .grip = INFINITY };                /* none yet: the first hold() sets all of it */
+    static bool started, off = true;                           /* off: the joints may have moved without power, to anywhere */
+    static float seen[4], opening = INFINITY;                  /* the last angle of each joint that can be true, and the last opening */
+    static uint32_t silent;                                    /* ms since the last answer */
+    static uint32_t steady;                                    /* answers without a jump since then */
+    static uint32_t wrong;                                     /* ms with an impossible angle, at most WRONG_MS */
+    static uint32_t zeros;                                     /* answers in a row that say the fingers have leapt shut, at most WRONG_MS */
+    static uint32_t empty;                                     /* answers in a row since the hand was told to shut, and it feels nothing */
+    static uint32_t stale;                                     /* targets up to this one are from before the silence */
+    static const joint_state_t unknown = { { NAN, NAN, NAN, NAN }, NAN, NAN };
     joint_state_t now;
     joint_target_t target;
-    board_servo_read(&now);
-    joint_state_publish(&now);
-    if (!started) {                                            /* power-up: hold the pose we are in, whatever it is */
-        memcpy(cmd.q, now.q, sizeof cmd.q);
-        cmd.grip = now.grip;
-        started = true;
+    bool failed = wrong == WRONG_MS;                           /* for good: only a reset helps */
+
+    if (!board_servo_read(&now) || !joints_known(&now) || !(started || isfinite(now.grip_force))) {
+        /* Send nothing: servos that get their power back would leap to it. At power-up, wait for the force as well: the hand may
+           hold something. */
+        steady = 0;
+        if (++silent >= SILENT_MS) { off = true; zeros = 0; }
+        if (off) joint_state_publish(&unknown);                /* until then, readers keep the last good sample */
+        return;
     }
-    if (joint_target_read(&target)) {
-        if (target.mode == TARGET_HOLD) {
-            /* A jam can leave cmd far ahead of the encoders. Discard that stored error. */
-            memcpy(cmd.q, target.pose.q, sizeof cmd.q);
-            if (now.grip_force == 0.0f) cmd.grip = target.pose.grip;
-        } else {
+    /* With power, a joint is on the way from its last angle to its command, and no further than it can have turned by now. */
+    float turn = TURN * (float)(wrong + 1u);
+    bool here[4], possible = true;
+    for (int i = 0; i < 4; i++) {
+        float to = off ? seen[i] : cmd.q[i];
+        here[i] = now.q[i] > fminf(seen[i], to) - JUMP && now.q[i] < fmaxf(seen[i], to) + JUMP && fabsf(now.q[i] - seen[i]) < JUMP + turn;
+        possible = possible && here[i];
+    }
+    for (int i = 0; i < 4; i++) {                              /* follow no faster than a joint can turn: an angle that runs away from there is wrong, too */
+        if (off) seen[i] = now.q[i];
+        else if (here[i]) seen[i] = towards(seen[i], now.q[i], possible ? turn : TURN);
+    }
+    silent = 0;
+    /* Fingers do not leap shut. An opening that says so may be wrong, and believing it closes an open hand. So it has to last.
+       Without power, somebody may even have opened a closed hand. */
+    bool leap = now.grip < EMPTY_GRIP && (off || fmaxf(opening, cmd.grip) > 2.0f * EMPTY_GRIP);
+    if (!leap) zeros = 0;
+    else if (zeros < WRONG_MS) zeros++;
+    bool doubt = leap && zeros < WRONG_MS;
+    empty = !off && cmd.grip < EMPTY_GRIP && now.grip_force == 0.0f ? empty + 1 : 0;      /* without power, a hand feels nothing even if it holds something */
+    if (off) {                                                 /* power-up, or the servos are back: start from the pose we are in, whatever it is */
+        /* After a power cut the old command tells whether the hand was closed. After a reset only the force does, and one sample
+           with a load is enough. Then keep hold of what we hold: at the measured opening the grip would relax. */
+        if (!started && now.grip_force > 0.0f) {
+            cmd.grip = 0.0f;
+            if (!leap) opening = now.grip;
+        }
+        steady = possible ? steady + 1 : 0;
+        if (failed || steady < SILENT_MS || doubt) return;     /* for all readers the state is still unknown */
+        if (now.grip > opening + APART) cmd.grip = INFINITY;   /* pulled apart, perhaps to get something out: they stay like this */
+        if (cmd.grip >= opening - EMPTY_GRIP) leap = false;    /* the hand was open, so it holds nothing: a 0 that has lasted this long is true */
+        hold(&cmd, now.q, now.grip);
+        started = true;
+        off = false;
+        stale = joint_target_count();
+    }
+    /* Fingers that were opening are further by now, but a guess does not count as open. A wrong 0 can last. It is true if a
+       closed hand feels nothing either, for as long as slow fingers need to close. */
+    if (doubt) now.grip = opening = fmaxf(opening, towards(opening, cmd.grip - 3.0f * EMPTY_GRIP, GRIP_STEP));
+    else if (!leap || empty > 5u * WRONG_MS) opening = now.grip;
+    if (failed || !possible) {
+        /* Stand still, and say so every time: after a blink of the power, the servos wait for a command. */
+        if (failed) joint_state_publish(&unknown);
+        else if (++wrong == WRONG_MS) memcpy(cmd.q, seen, sizeof cmd.q);   /* not the fingers: the opening may be wrong, too */
+        board_servo_write(&cmd);
+        return;
+    }
+    wrong = 0;
+    joint_state_publish(&now);
+    if (joint_target_count() != stale && joint_target_read(&target)) {
+        if (target.mode == TARGET_HOLD) hold(&cmd, target.pose.q, target.pose.grip);
+        else {
             for (int i = 0; i < 4; i++) cmd.q[i] = towards(cmd.q[i], target.pose.q[i], JOINT_STEP);
             cmd.grip = towards(cmd.grip, target.pose.grip, GRIP_STEP);
         }
@@ -62,7 +140,6 @@ void servo_task(void) {
 
 /* ---- pick task: the sequence the central computer does not need to know about ---- */
 #define HOVER   0.08f                                          /* approach and lift height, metres */
-#define MAX_LAG 0.1f                                           /* radians */
 
 /* Simulator opening (m) and lift threshold (N). This is not force regulation. */
 static const struct { const char *name; float open, force; } presets[] = {
@@ -94,11 +171,13 @@ bool pick_ready(void) {
     return joint_state_read(&now) && empty_hand(&now);
 }
 
+static bool moving;                                            /* the job has sent the servos somewhere */
 static void stop_at(const joint_state_t *now, pick_status_t *st, pick_phase_t phase, const char *why) {
-    joint_target_t hold = { .mode = TARGET_HOLD };
-    memcpy(hold.pose.q, now->q, sizeof hold.pose.q);
-    hold.pose.grip = now->grip;
-    joint_target_publish(&hold);
+    joint_target_t stop = { .pose.grip = now->grip, .mode = TARGET_HOLD };
+    memcpy(stop.pose.q, now->q, sizeof stop.pose.q);
+    /* Not if the arm stands still already: it hangs a little below its command, and would sink by that much each time.
+       Not if the joints are unknown either: servo_task then finds a pose to hold by itself. */
+    if (moving && joints_known(now)) joint_target_publish(&stop);
     st->phase = phase;
     st->why = why;
     st->progress = 0.0f;
@@ -122,6 +201,7 @@ void pick_task(void) {
 
     if (pick_cmd_read(&cmd) && cmd.id != job.id) {             /* new job */
         job = cmd;
+        moving = false;
         st = (pick_status_t){ .id = job.id, .phase = PICK_APPROACH, .why = "" };
         /* Recheck after admission, before opening the fingers. */
         if (!empty_hand(&now)) {
@@ -136,6 +216,10 @@ void pick_task(void) {
     uint32_t cancel_id;
     if (pick_cancel_read(&cancel_id) && cancel_id == job.id) { /* stop where we are, but keep hold of what we hold */
         stop_at(&now, &st, PICK_CANCELED, "canceled");
+        return;
+    }
+    if (!joints_known(&now)) {                                 /* give up for good, so that restoring servo power never resumes a motion */
+        stop_at(&now, &st, PICK_FAILED, "joint feedback lost");
         return;
     }
 
@@ -173,7 +257,7 @@ void pick_task(void) {
     case PICK_DESCEND:  if (there) st.phase = PICK_GRIP; break;
     case PICK_GRIP:
         if (now.grip_force >= job.force) st.phase = PICK_LIFT;
-        else if (now.grip < 0.001f) { st.phase = PICK_FAILED; st.why = "gripper closed on nothing"; }
+        else if (now.grip < EMPTY_GRIP) { st.phase = PICK_FAILED; st.why = "gripper closed on nothing"; }
         break;
     case PICK_LIFT:
         if (now.grip_force < 0.5f * job.force) { st.phase = PICK_FAILED; st.why = "object slipped"; }
@@ -189,6 +273,7 @@ void pick_task(void) {
     }
     joint_target_t target = { .pose = out, .mode = TARGET_TRACK };
     joint_target_publish(&target);
+    moving = true;
     st.progress = progress[st.phase];
     pick_status_publish(&st);
 }

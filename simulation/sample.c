@@ -4,6 +4,7 @@ extern bool sim_holding(void);
 int main(){
  pick_cmd_t job;
  if(!pick_plan("bolt",(vec3_t){0.25f,.05f,.02f},&job))return 1;
+ for(int i=0;i<100;i++)servo_task(); /* switched on: the controller finds its joints */
  job.id=1;pick_cmd_publish(&job);
  for(int ms=10;ms<=30000;ms+=10){
   for(int i=0;i<10;i++)servo_task();
