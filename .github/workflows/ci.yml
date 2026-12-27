@@ -1,0 +1,67 @@
+# The three commands of AGENTS.md on every pull request, and the Bazel builds.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: make check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the compiler and the emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+      - run: make fetch
+      - run: make -j"$(nproc)"
+      - run: make -j"$(nproc)" -O check
+
+  acceptance:                       # one machine per board: under load the emulated boards lose clock ticks
+    name: ROS 2, ${{ matrix.board }}
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [m3, m4f, m33, f405, pc]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install the compiler, the emulator and Zenoh for ROS 2
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
+            ros-jazzy-rmw-zenoh-cpp ros-jazzy-ros2action
+      - uses: actions/checkout@v7
+      - run: make fetch
+      - run: make -j"$(nproc)" build/${{ matrix.board }}/arm.elf
+      - name: Build the messages
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros_ws && colcon build
+      - name: make accept-${{ matrix.board }}
+        run: |
+          source ros_ws/install/setup.bash
+          make accept-${{ matrix.board }}
+      - name: Show the logs
+        if: failure()
+        run: tail -n 100 build/ros_${{ matrix.board }}.txt /tmp/arm_*/*.log
+
+  bazel:                            # keeps the second build working, and with it the rule that arm/ knows nothing about ROS
+    name: Bazel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: for board in m3 m4f m33 f405; do bazel build --config=$board //:arm.elf; done

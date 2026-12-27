@@ -2,7 +2,7 @@
 
 The arm gets one command over ROS 2, such as "pick the bolt at (0.25, 0.05, 0.02)", and does the rest itself: motion, grip, checks, and safe behaviour when the cable comes out. It works like an octopus: a central computer gives the task, and the arm has its own know-how.
 
-**Validation status.** The original baseline reported five emulated targets passing against ROS 2 Jazzy. The revised controller has been tested with simulated servos on the host. Repeat the embedded and ROS suites before hardware use. No physical arm has been validated.
+**Validation status.** For every pull request, GitHub runs all checks of section 6: on the PC, on four emulated boards and against ROS 2 Jazzy. The servos are simulated. No physical arm has been validated.
 
 The simulator accepts only `bolt`, `cup` and `generic`. A successful grasp blocks further picks while a load is sensed. The test rig starts a fresh simulated scene between independent successful picks. No physical release command exists yet.
 
@@ -220,6 +220,8 @@ test/        arm_test.c              the arm logic on a PC, with simulated servo
 third_party/  fetch.sh changes.patch  Pico-ROS 3519af8 with zenoh-pico 1.9.0 and Micro-CDR, plus our changes
 ros_ws/      src/arm_msgs            the Pick action and companion interface definitions
 tools/       export_plan.py          writes the single-file form of this plan (add new files to its list)
+simulation/  gazebo/                 Godot and Gazebo scenes that replay a recorded pick; each has a README
+.github/     workflows/ci.yml        runs everything below on each pull request
 ```
 
 **You need** (versions used): Linux, `arm-none-eabi-gcc` 13.2.1 with newlib, GCC, QEMU 8.2.2, Python 3, GNU make, git, patch. For the ROS tests also ROS 2 Jazzy with `rmw_zenoh_cpp`, the `ros2 action` command and colcon. On Ubuntu 24.04:
