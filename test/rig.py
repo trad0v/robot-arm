@@ -1,8 +1,11 @@
 """The test rig: an emulated board (or the PC build), a serial cable you can pull, and a real ROS 2 router. Logs stay in rig.dir."""
-import atexit, os, random, subprocess, sys, tempfile, time
+import atexit, os, random, signal, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QEMU = {'m3': ['-M', 'mps2-an385', '-serial', 'null'], 'm4f': ['-M', 'mps2-an386', '-serial', 'null'],
         'm33': ['-M', 'mps2-an505', '-serial', 'null'], 'f405': ['-M', 'olimex-stm32-h405']}
+
+for s in (signal.SIGTERM, signal.SIGHUP):          # after a kill, too, atexit has to stop the router and the arm. nohup ignores SIGHUP
+    if signal.getsignal(s) != signal.SIG_IGN: signal.signal(s, lambda n, _: sys.exit(128 + n))
 
 class Rig:
     def __init__(self, variant, baud=921600):
