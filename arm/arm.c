@@ -26,8 +26,9 @@ bool arm_ik(vec3_t p, float grip, joints_t *out) {
     return true;
 }
 vec3_t arm_fk(const float q[4]) {
-    float r = L1 * cosf(q[1]) + L2 * cosf(q[1] + q[2]);
-    return (vec3_t){ r * cosf(q[0]), r * sinf(q[0]), BASE_H + L1 * sinf(q[1]) + L2 * sinf(q[1] + q[2]) - TOOL };
+    float fore = q[1] + q[2], tool = fore + q[3];              /* from the horizontal; -90 degrees when the tool points straight down */
+    float r = L1 * cosf(q[1]) + L2 * cosf(fore) + TOOL * cosf(tool);
+    return (vec3_t){ r * cosf(q[0]), r * sinf(q[0]), BASE_H + L1 * sinf(q[1]) + L2 * sinf(fore) + TOOL * sinf(tool) };
 }
 
 /* ---- servo task: fastest, never waits for anyone ---- */
@@ -42,6 +43,7 @@ vec3_t arm_fk(const float q[4]) {
 #define JUMP       0.05f                                       /* radians: an angle this far from where the joint can be is impossible */
 #define TURN       0.005f                                      /* radians per ms: no joint turns faster */
 #define MAX_LAG    0.1f                                        /* radians: pick_task waits for a joint that is further behind */
+#define MAX_AHEAD  0.2f                                        /* radians: no command runs further ahead of its joint than this */
 static float towards(float from, float to, float step) { return from + fmaxf(-step, fminf(step, to - from)); }
 
 static bool joints_known(const joint_state_t *now) {
@@ -122,7 +124,8 @@ void servo_task(void) {
     if (failed || !possible) {
         /* Stand still, and say so every time: after a blink of the power, the servos wait for a command. */
         if (failed) joint_state_publish(&unknown);
-        else if (++wrong == WRONG_MS) memcpy(cmd.q, seen, sizeof cmd.q);   /* not the fingers: the opening may be wrong, too */
+        else if (++wrong == WRONG_MS)                          /* the other angles and the opening may be wrong, too: turn no further than this, and leave the fingers */
+            for (int i = 0; i < 4; i++) cmd.q[i] = towards(cmd.q[i], seen[i], MAX_AHEAD);
         board_servo_write(&cmd);
         return;
     }
@@ -131,7 +134,10 @@ void servo_task(void) {
     if (joint_target_count() != stale && joint_target_read(&target)) {
         if (target.mode == TARGET_HOLD) hold(&cmd, target.pose.q, target.pose.grip);
         else {
-            for (int i = 0; i < 4; i++) cmd.q[i] = towards(cmd.q[i], target.pose.q[i], JOINT_STEP);
+            for (int i = 0; i < 4; i++) {                      /* somebody may have pushed the arm further away than that: then, only closer */
+                float next = towards(cmd.q[i], target.pose.q[i], JOINT_STEP), gap = fabsf(cmd.q[i] - now.q[i]);
+                if (fabsf(next - now.q[i]) < fmaxf(gap, MAX_AHEAD)) cmd.q[i] = next;
+            }
             cmd.grip = towards(cmd.grip, target.pose.grip, GRIP_STEP);
         }
     }
@@ -208,7 +214,8 @@ void pick_task(void) {
             stop_at(&now, &st, PICK_FAILED, "gripper not empty or force unavailable");
             return;
         }
-        tip = arm_fk(now.q);
+        /* Start below the wrist, where the fingertips are once the tool points straight down. The first step turns it there. */
+        tip = arm_fk((float[4]){ now.q[0], now.q[1], now.q[2], -HALF_PI - now.q[1] - now.q[2] });
         since = 0;
     }
     if (st.phase == PICK_IDLE || st.phase >= PICK_DONE) return;

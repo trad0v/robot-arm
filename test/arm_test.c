@@ -451,6 +451,25 @@ int main(void) {
         undisturbed = undisturbed && pick_ready();
     }
     check("the supply of the encoders fails for 80 ms, and all angles sink by 0.2 to 5 % per ms: the arm goes on", undisturbed);
+    int astray = 0;
+    for (float share = 0.003f; share < 0.05f; share *= 1.2f) {
+        fflush(stdout);
+        if (fork() == 0) {
+            board_servo_read(&before);
+            sim_dead_encoder = 5;
+            sim_signal = 1.0f;
+            for (int i = 0; i < 1000; i++) { sim_signal *= 1.0f - share; servo_task(); }
+            sim_dead_encoder = 0;
+            board_servo_read(&after);
+            bool ok = true;
+            for (int i = 0; i < 4; i++) ok = ok && fabsf(after.q[i] - before.q[i]) < 0.21f;
+            _exit(ok ? 0 : 1);
+        }
+        int status = 1;
+        wait(&status);
+        astray += status != 0;
+    }
+    check("the same, but it fails for good: no joint turns by more than 0.2 rad", astray == 0);
     int gave_in = 0, went_on = 0;
     for (offset = 0; offset < 10; offset++) {
         quiet = 25;
@@ -525,6 +544,40 @@ int main(void) {
     board_servo_read(&after);
     check("goals that fail before the first move do not make a loaded arm sink", refused && fabsf(after.q[1] - before.q[1]) < 0.001f);
     sim_droop[1] = 0.0f;
+    sim_droop[3] = 0.06f;                                      /* 3.4 degrees, which puts the fingertips 5 mm beside the object */
+    check("a sagging wrist does not count as arrived", ended(pick("bolt", bolt, NOTHING, 0), PICK_FAILED, "timed out"));
+    sim_droop[3] = 0.0f;
+    unload();
+    static const float forward[4] = { 0.0f, 1.2f, -1.2f, 0.0f };   /* put down with the hand stretched forward: the wrist has far to turn */
+    sim_unpowered = true;
+    for (int i = 0; i < 100; i++) step();
+    board_servo_read(&before);
+    for (int i = 0; i < 4; i++) sim_push(i, forward[i] - before.q[i]);
+    sim_unpowered = false;
+    for (int i = 0; i < 100; i++) step();
+    sim_jammed = true; sim_gap = 0.0f;
+    bool stuck = ended(pick("bolt", bolt, NOTHING, 0), PICK_FAILED, "timed out");
+    board_servo_read(&before);
+    sim_jammed = false;
+    for (int i = 0; i < 100; i++) step();
+    board_servo_read(&after);
+    check("switched on with the hand stretched forward, joints blocked: no command runs far ahead",
+          stuck && sim_gap < 0.21f && fabsf(after.q[3] - before.q[3]) < 0.001f);
+    check("and free again: the pick works", ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object"));
+    unload();
+    board_servo_read(&before);
+    joint_target_t beyond = { .pose.grip = before.grip, .mode = TARGET_TRACK };
+    memcpy(beyond.pose.q, before.q, sizeof before.q);
+    beyond.pose.q[0] += 1.0f;
+    sim_jammed = true;
+    for (int i = 0; i < 20; i++) { sim_push(0, 0.02f); step(); }
+    joint_target_publish(&beyond);
+    for (int i = 0; i < 100; i++) step();
+    sim_jammed = false;
+    for (int i = 0; i < 10; i++) step();
+    board_servo_read(&after);
+    check("somebody holds the resting arm 0.4 rad away while it is told to go beyond that, and lets go: it goes on, not back",
+          after.q[0] > before.q[0] + 0.4f);
     sim_flaky = true;
     bool fine = true;
     for (int i = 0; i < 10; i++) {                             /* on the way, the true yaw angle passes the wrong one */
