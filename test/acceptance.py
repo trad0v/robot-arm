@@ -14,7 +14,8 @@ rclpy.init(); node = Node('acceptance'); arm = ActionClient(node, Pick, '/arm/pi
 BOLT = (0.25, 0.05, 0.02)
 
 def faults(): return [l for n in range(1, rig.runs + 1) for l in rig.log(n) if not l.startswith('[')]
-atexit.register(lambda: [print('board log: ' + l, flush=True) for l in dict.fromkeys(faults())])     # however this ends
+def show_faults(): [print('board log: ' + l, flush=True) for l in dict.fromkeys(faults())]
+atexit.register(show_faults)                          # a crash or Ctrl-C ends here, a normal run at the bottom of this file
 def check(name, ok, got=''):
     print(('PASS ' if ok else 'FAIL ') + name + (f'  [{got}]' if got not in ('', None) else ''), flush=True)
     if not ok: bad.append(name)
@@ -105,5 +106,6 @@ full = any('memory pool is full' in l for l in faults())
 check('flood: no crash', full == (rig.variant == 'm3') and all('memory pool is full' in l for l in faults()), 'the pool was full, the link started again' if full else 'the pool was big enough')
 print('memory: ' + re.sub(r'.*\| ', '', memory) + ' bytes', flush=True)
 print('ALL PASSED' if not bad else f'{len(bad)} FAILED: {bad}   logs: {rig.dir}', flush=True)
+if bad: show_faults()
 for p in rig.procs: p.kill()
-os._exit(1 if bad else 0)
+os._exit(1 if bad else 0)                             # skips what atexit would do

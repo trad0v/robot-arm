@@ -5,7 +5,7 @@ int main(){
  pick_cmd_t job;
  if(!pick_plan("bolt",(vec3_t){0.25f,.05f,.02f},&job))return 1;
  job.id=1;pick_cmd_publish(&job);
- for(int ms=10;ms<=3000;ms+=10){
+ for(int ms=10;ms<=30000;ms+=10){
   for(int i=0;i<10;i++)servo_task();
   pick_task();
   pick_status_t st; joint_state_t state;
