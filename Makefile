@@ -83,7 +83,7 @@ check: check-arm check-action check-frames check-topics check-types check-speed-
 check-arm: build/arm_test
 	@echo "== the arm's know-how"; ./$<
 check-action: build/pc/action_test.elf
-	@echo "== the action server when answers fail"; ./$<
+	@echo "== the action server"; ./$<
 check-frames: build/frame_test
 	@echo "== serial framing"; ./$<
 check-topics: build/m3/stress.elf

@@ -79,10 +79,14 @@ static void publish_status(int8_t status) {
 
 static void on_send_goal(z_loaned_query_t *q, void *ctx) {
     (void)ctx;
-    uint8_t in[128], id[16]; char object[32] = ""; double p[3];      /* "": a string of length 0 writes nothing */
+    uint8_t in[128], id[16]; char object[32]; double p[3];
+    uint32_t n = 0;                           /* length of the name on the wire, with its final zero */
     ucdrBuffer r;
     bool ok = read_request(q, in, sizeof in, &r) && ucdr_deserialize_array_uint8_t(&r, id, 16)
-           && ucdr_deserialize_string(&r, object, sizeof object) && ucdr_deserialize_array_double(&r, p, 3);
+           && ucdr_deserialize_sequence_char(&r, object, sizeof object, &n)
+           && n > 0 && memchr(object, 0, n) == object + n - 1             /* one zero, and that at the end */
+           && ucdr_deserialize_array_double(&r, p, 3)
+           && !(goal_seq && memcmp(id, goal_id, 16) == 0);                /* the goal we took last, sent again: do not carry it out twice */
     pick_cmd_t job;
     ok = ok && !active && pick_ready() && pick_plan(object, (vec3_t){ (float)p[0], (float)p[1], (float)p[2] }, &job);   /* busy or impossible: say no now */
     ucdrBuffer w; open_writer(&w);
