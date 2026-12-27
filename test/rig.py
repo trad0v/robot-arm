@@ -19,6 +19,7 @@ class Rig:
         self.start('router', [prefix + '/lib/rmw_zenoh_cpp/rmw_zenohd'], env={**os.environ, 'ZENOH_CONFIG_OVERRIDE': listen})
         # settings for the ROS nodes of this test, read when rclpy starts
         os.environ['RMW_IMPLEMENTATION'] = 'rmw_zenoh_cpp'
+        os.environ['ROS_DOMAIN_ID'] = '0'                     # the arm knows no other. gazebo/env.bash, for example, sets 46
         os.environ['ZENOH_CONFIG_OVERRIDE'] = f'listen/endpoints=["tcp/127.0.0.1:0"];connect/endpoints=["tcp/127.0.0.1:{port}"]'
         self.power_on()
     def start(self, name, cmd, **kw):
@@ -40,7 +41,7 @@ class Rig:
 if __name__ == '__main__':       # an emulated arm to play with: python3 test/rig.py m3
     rig = Rig(sys.argv[1] if len(sys.argv) > 1 else 'm3')
     print(f'''The arm is on. In another terminal, with ROS 2 and ros_ws/install sourced:
-  export RMW_IMPLEMENTATION=rmw_zenoh_cpp ZENOH_CONFIG_OVERRIDE='{os.environ['ZENOH_CONFIG_OVERRIDE']}'
+  export ROS_DOMAIN_ID=0 RMW_IMPLEMENTATION=rmw_zenoh_cpp ZENOH_CONFIG_OVERRIDE='{os.environ['ZENOH_CONFIG_OVERRIDE']}'
   ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{{object: bolt, position: {{x: 0.25, y: 0.05, z: 0.02}}}}'
 Type pull or plug (the cable), off or on (the power), log, or Ctrl-D to stop.''', flush=True)
     do = {'pull': rig.cable_out, 'plug': rig.cable_in, 'off': rig.power_off, 'on': rig.power_on, 'log': lambda: print('\n'.join(rig.log()), flush=True)}

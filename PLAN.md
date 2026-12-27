@@ -174,7 +174,7 @@ ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/[::]:7447","serial//dev/ttyACM0#ba
 Then, in another terminal:
 
 ```bash
-export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp ROS_DOMAIN_ID=0     # the arm is always in domain 0
 ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, position: {x: 0.25, y: 0.05, z: 0.02}}'
 ```
 
