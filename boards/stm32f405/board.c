@@ -8,7 +8,9 @@
 #else
 #error "Real board: add the PLL set-up for CPU_HZ, board_random() from the RNG at 0x50060800, board_log(), and board_exit() that stops the servos"
 #endif
+#ifndef R                         /* overrun.c has registers of its own */
 #define R(a) (*(volatile uint32_t *)(a))
+#endif
 #define USART1_SR  R(0x40011000u)
 #define USART1_DR  R(0x40011004u)
 #define USART1_BRR R(0x40011008u)

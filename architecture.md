@@ -109,7 +109,7 @@ Paths are relative to the repository root. Each row lists the files directly in 
 | [boards/](boards/) | Board interface, startup and common linker sections | [board.h](boards/board.h), [sections.ld](boards/sections.ld), [semihosting.h](boards/semihosting.h), [startup.h](boards/startup.h) |
 | [boards/mps2/](boards/mps2/) | QEMU targets and memory budgets | [board.c](boards/mps2/board.c), [f103c8.ld](boards/mps2/f103c8.ld), [f103cb.ld](boards/mps2/f103cb.ld), [h503.ld](boards/mps2/h503.ld) |
 | [boards/pc/](boards/pc/) | Linux host port | [board.c](boards/pc/board.c) |
-| [boards/stm32f405/](boards/stm32f405/) | F405 board support and memory map | [board.c](boards/stm32f405/board.c), [f405.ld](boards/stm32f405/f405.ld) |
+| [boards/stm32f405/](boards/stm32f405/) | F405 board support and memory map | [board.c](boards/stm32f405/board.c), [f405.ld](boards/stm32f405/f405.ld), [overrun.c](boards/stm32f405/overrun.c) |
 | [port/](port/) | Zenoh clock, memory pool, serial framing and configuration | [make_config.py](port/make_config.py), [port.c](port/port.c), [port.h](port/port.h), [zenoh_generic_platform.h](port/zenoh_generic_platform.h) |
 | [ros/](ros/) | Embedded ROS 2 action server and serialization | [pick_action.c](ros/pick_action.c), [pick_action.h](ros/pick_action.h) |
 | [ros_ws/src/arm_msgs/](ros_ws/src/arm_msgs/) | ROS 2 package metadata and interface generation | [CMakeLists.txt](ros_ws/src/arm_msgs/CMakeLists.txt), [package.xml](ros_ws/src/arm_msgs/package.xml) |
