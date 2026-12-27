@@ -10,6 +10,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_action_status_default
 from action_msgs.msg import GoalStatus as S, GoalStatusArray
 from arm_msgs.action import Pick
+from unique_identifier_msgs.msg import UUID
 rclpy.init(); node = Node('acceptance'); arm = ActionClient(node, Pick, '/arm/pick'); bad = []
 BOLT = (0.25, 0.05, 0.02)
 
@@ -58,7 +59,9 @@ check('below table is rejected', rejected(send((0.25, 0.05, -0.01))))
 check('numeric track ID is not a preset', rejected(send(BOLT, '32')))
 check('unknown preset is rejected', rejected(send(BOLT, 'boltt')))
 check('object name over 31 characters is rejected', rejected(send(BOLT, 'x' * 32)))
-r = result(send((0.20, -0.10, 0.03), 'cup')); check('empty spot fails', bool(r) and r.status == S.STATUS_ABORTED and not r.result.success, text(r))
+mine = UUID(uuid=list(os.urandom(16))); once = lambda: wait(arm.send_goal_async(goal((0.20, -0.10, 0.03), 'cup'), goal_uuid=mine))
+r = result(once()); check('empty spot fails', bool(r) and r.status == S.STATUS_ABORTED and not r.result.success, text(r))
+check('the same goal again is rejected, not carried out twice', rejected(once()))
 h = send(BOLT); check('second pick while busy is rejected', bool(h) and h.accepted and rejected(send((0.20, 0.0, 0.05))))
 f = h.get_result_async(); c = wait(h.cancel_goal_async()); r = wait(f)
 check('cancel stops it', bool(c) and len(c.goals_canceling) == 1 and bool(r) and r.status == S.STATUS_CANCELED, text(r))
