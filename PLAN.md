@@ -335,6 +335,7 @@ Almost all of these cost a failure during development. The code already handles 
 | Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only in `EMULATED` builds |
 | `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |
 | Serial bytes lost (seen coming, not suffered) | A task has the same priority as the serial interrupt, or a higher one | Priority 1 is kept for the serial interrupt |
+| The board freezes after a lost byte (seen coming, not suffered) | A receive overrun raises the serial interrupt as well. Left uncleared, it comes back at once, and no task runs until the next byte arrives | `boards/stm32f405/board.c` clears it by reading SR and then DR. Every new board file has to do the same; an STM32H5 needs `USART_ICR`, and there the freeze would be permanent |
 | The arm leaps on some paths | Above the base, behind the base, and at full stretch a small step of the hand needs a large joint move | `arm_ik()` refuses those places, and the path waits for a joint that falls behind |
 | ROS over TCP answers in 42 ms instead of 0.6 ms | Small packets are held back (Nagle's algorithm) | If you move to Ethernet, set `Z_FEATURE_TCP_NODELAY` to 1 |
 | Bazel applies the patch to the wrong file | It needs a `diff --git` line before each file | Keep those lines in `changes.patch` |

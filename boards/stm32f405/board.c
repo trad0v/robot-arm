@@ -17,7 +17,15 @@
 #ifndef PCLK2_HZ
 #define PCLK2_HZ 84000000u
 #endif
-void USART1_IRQHandler(void) { while (USART1_SR & (1u << 5)) port_rx_byte((uint8_t)USART1_DR); } /* RXNE */
+#define RXNE (1u << 5)
+#define ORE  (1u << 3)
+/* An overrun raises this interrupt too, sometimes with no byte to fetch. Reading SR and then DR ends it; an STM32H5 needs USART_ICR. */
+void USART1_IRQHandler(void) {
+    for (uint32_t sr; (sr = USART1_SR) & (RXNE | ORE);) {
+        uint8_t byte = (uint8_t)USART1_DR;
+        if (sr & RXNE) port_rx_byte(byte);
+    }
+}
 void board_uart_open(uint32_t baud) {
     R(0x40023830u) |= 1u;                                             /* clock to port A */
     R(0x40023844u) |= 1u << 4;                                        /* clock to USART1 */
