@@ -8,6 +8,8 @@ A tabletop arm with an STM32 motion controller and a ROS 2 Jazzy interface. The 
 
 ## See the wrist sensors
 
+[Run Gazebo and RViz](gazebo/README.md) on Ubuntu 24.04 or Windows 11 with WSL 2. Replay the pick in Gazebo, view the wrist point cloud and RGB image in RViz, and rebuild the host simulation with GCC or FTLC.
+
 [Open the Godot simulation](simulation/README.md) to replay the same pick and switch the RGB and 16 × 16 ToF channels independently. The optional ROS 2 bridge publishes images, intrinsics, point clouds and transforms under simulation-specific names. The controller still follows a coordinate goal.
 
 ## Run the host simulation
