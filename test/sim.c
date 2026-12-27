@@ -1,6 +1,7 @@
-/* Simulated servos plus one 30 mm wide object standing at (0.25, 0.05, 0.02). */
+/* Simulated servos plus one 30 mm wide object. */
 #include "arm.h"
 #include <math.h>
+vec3_t sim_object = { 0.25f, 0.05f, 0.02f };                      /* where it stands */
 /* faults, for test/arm_test.c */
 bool sim_stolen, sim_jammed, sim_stuck_fingers;                   /* the object is taken away; the joints are blocked; the fingers are */
 bool sim_invalid_force, sim_zero_force;                           /* the force reads NaN; it reads 0 whatever the hand holds */
@@ -33,7 +34,7 @@ static void move(void) {
         pos.q[i] += i == 1 ? fmaxf(-sim_slow, fminf(sim_slow, by)) : by;
     }
     vec3_t t = arm_fk(pos.q);
-    bool near = fabsf(t.x - 0.25f) < 0.015f && fabsf(t.y - 0.05f) < 0.015f && fabsf(t.z - 0.02f) < 0.015f;
+    bool near = fabsf(t.x - sim_object.x) < 0.015f && fabsf(t.y - sim_object.y) < 0.015f && fabsf(t.z - sim_object.z) < 0.015f;
     float want = pos.grip + fmaxf(-sim_grip_speed, fminf(sim_grip_speed, 0.05f * (last.grip - pos.grip)));
     if (sim_stolen) removed = true;
     else if (pos.grip > 0.030f) removed = false;  /* restock only after reopening */
