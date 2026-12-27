@@ -1,7 +1,9 @@
 /* PC test: our streaming serial framing against zenoh-pico's own, both directions, on random and awkward frames.
-   Then the clock, and connecting to a router. */
+   Then the receive buffer with a real interrupt, the clock, and connecting to a router. */
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/time.h>
 #include "pick_action.h"
 #include "port.c"
 #include "zenoh-pico/protocol/codec/serial.h"
@@ -31,6 +33,14 @@ void board_uart_write(const uint8_t *p, size_t n) {
     if (heard == 3) answer(KIND_DATA, last, last_n);
 }
 
+/* The receive interrupt, as a signal: it refills the buffer to the last byte, with the frame in wire[] again and again.
+   It starts the timer for the next one itself, so that the reader gets its turn even where a signal takes long, as in a debugger. */
+static volatile uint32_t sent;
+static void interrupt(int s) {
+    (void)s; while (head - tail < RX_BYTES && sent < 60000u * wire_n) port_rx_byte(wire[sent++ % wire_n]);
+    if (sent < 60000u * wire_n) setitimer(ITIMER_REAL, &(struct itimerval){ { 0, 0 }, { 0, 9 } }, NULL);
+}
+
 int main(void) {
     static uint8_t in[1500], out[1500], ref[4000], tmp[4000]; int bad = 0, n_cases = 0, caught = 0, damaged = 0;
     port_reset(); srand(1);
@@ -54,8 +64,16 @@ int main(void) {
     bool clock_ok = zp_clock_elapsed_ms_since(&b, &a) == 1200 && zp_clock_elapsed_ms_since(&a, &a) == 0 && zp_clock_elapsed_ms_since(&a, &b) == 0;
     printf("time left until a moment that has passed: %s\n", clock_ok ? "0" : "WRONG, a disturbed handshake would never end");
 
+    size_t len = 120; uint8_t kind; int lost = 0;
+    for (size_t i = 0; i < len; i++) in[i] = (uint8_t)(7 * i + 1);
+    port_reset(); port_read_timeout(10000000u); wire_n = 0; send_frame(KIND_DATA, in, len);
+    signal(SIGALRM, interrupt); interrupt(0);
+    for (int k = 0; k < 60000 && lost < 100; k++) lost += read_frame(&kind, out, sizeof out) != len || memcmp(in, out, len);
+    signal(SIGALRM, SIG_IGN);
+    printf("60000 frames through a full receive buffer: %d lost\n", lost);
+
     if (setjmp(port_pool_full)) { puts("connecting: WRONG, the memory pool is full"); return 1; }
     bool right = connects(open_ack, sizeof open_ack), fooled = connects(keep_alive, sizeof keep_alive);
     printf("connecting: %s\n", !right ? "WRONG, it does not work" : fooled ? "WRONG, any last answer will do, and the arm would be visible but deaf" : "only with the right last answer");
-    return bad != 0 || caught != damaged || !clock_ok || !right || fooled;
+    return bad != 0 || caught != damaged || !clock_ok || lost || !right || fooled;
 }

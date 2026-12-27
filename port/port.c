@@ -91,7 +91,12 @@ void port_reset(void) {
     } while (frames_out != frames_in);
 }
 
-static uint8_t ring_get(void) { uint8_t b = ring[tail++ & (RX_BYTES - 1u)]; if (b == 0) frames_out++; return b; }
+static uint8_t ring_get(void) {
+    uint8_t b = ring[tail & (RX_BYTES - 1u)];
+    tail = tail + 1u;                          /* only now: the interrupt may use the place again at once */
+    if (b == 0) frames_out++;
+    return b;
+}
 
 /* ---- Zenoh's serial framing: COBS(kind, length, payload, CRC-32), then a 0 ----
    This replaces zenoh-pico's serial_protocol.c, which copies every frame through two 1.5 KB heap buffers.

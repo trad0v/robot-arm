@@ -77,7 +77,7 @@ check: check-arm check-frames check-topics check-types check-speed-m3 check-spee
 check-arm: build/arm_test
 	@echo "== the arm's know-how"; ./$<
 check-frames: build/frame_test
-	@echo "== serial framing"; ./$<
+	@echo "== serial framing"; timeout 60 ./$<
 check-topics: build/m3/stress.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/stress.txt 2>&1; echo "== topics under stress"; cat build/stress.txt; grep -q '^PASSED' build/stress.txt
 check-types: port/zenoh_generic_config.h
