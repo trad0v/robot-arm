@@ -17,7 +17,8 @@ def samples(path):
         last = row[0]
         # Positive openings are per finger. All six Gazebo coordinates are relative to home.
         angles = tuple(q - q0 for q, q0 in zip(row[7:11], HOME))
-        jaw = (row[5] - 10.0) / 2000
+        # The trace has the measured opening. That only touches an object, so each finger goes 1 mm further to squeeze it.
+        jaw = (row[5] - (2.0 if row[11] else 0.0) - 10.0) / 2000
         if not -0.005 <= jaw <= 0.037 or any(abs(q) > 1.2 for q in angles):
             raise ValueError('Sample outside bench envelope')
         yield row[0] / 1000.0, (*angles, jaw, jaw)
