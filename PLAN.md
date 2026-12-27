@@ -175,7 +175,7 @@ float32 progress               # 0..1
 | Invalid grip force during grip or lift | `ABORTED`, "invalid grip force" |
 | Nothing there | `ABORTED`, "gripper closed on nothing" |
 | Object lost while lifting | `ABORTED`, "object slipped" |
-| A joint is blocked for 15 s | `ABORTED`, "timed out" |
+| A joint is blocked for 15 s (60 s at a quarter of the speed) | `ABORTED`, "timed out" |
 | Servo power is cut, or a servo stops answering | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
 | An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset |
 | The object is so high (from about 25 cm in the simulator) that the hand cannot get above it from where it is | `ABORTED`, "path leaves the workspace", before the arm moves |
@@ -274,7 +274,7 @@ python3 test/rig.py m3                      # an emulated arm to play with; it p
 
 Run `acceptance` on an otherwise idle computer. Under load the emulated boards lose clock ticks, and goals take longer to answer.
 
-**Bazel** builds the same firmware and downloads the compiler itself: `bazel build --config=m33 //:arm.elf` (or `m3`, `m4f`, `f405`). To run the ROS tests on that binary: `ARM_ELF=bazel-bin/arm.elf python3 test/acceptance.py m33`.
+**Bazel** builds the same firmware and downloads the compiler itself: `bazel build --config=m33 //:arm.elf` (or `m3`, `m4f`, `f405`). To run the ROS tests on that binary: `ARM_ELF=bazel-bin/arm.elf python3 test/acceptance.py m33`. It does not read `MY_ARM` (see M2 below): give it the same numbers as `--copt=-DBASE_H=0.224f` and so on.
 
 ## 7. Milestones
 
@@ -297,11 +297,11 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 ### M2. Real servos
 
-- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`). Raise the 15 s limit there to 40 s, because the longest approach then takes about 36 s.
+- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`-DSPEED=0.25f`). The time limit follows by itself: 60 s, and the longest approach then takes about 36 s with the example arm.
 - Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
-- Put joint limits, directions and zero offsets in that file. Measure your arm and set the lengths at the top of `arm/arm.c`. Then run `make check-arm` again: the test places everything by these lengths. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; the test checks that the two agree.
+- Put joint limits, directions and zero offsets in that file. Measure your arm, write its four lengths and `SPEED` into `MY_ARM` in the Makefile, and add `$(MY_ARM)` to the compiler line of your board. `make check-my-arm` then tests it: the test places everything by these lengths. The emulated boards and the simulators keep the example arm, because their tests need it. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; the test checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it. No command runs more than 0.2 rad (`MAX_AHEAD`) ahead of its joint, so a blocked joint does not leap when it comes free.
-- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`. `make check-arm` tries that from 300 resting poses with the lengths you have set, and fails if the fingertips would touch the table.
+- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`. `make check-my-arm` tries that from 300 resting poses of your arm, and fails if the fingertips would touch the table.
 - Return `false` from `board_servo_read()` until every servo has answered once, when one stops answering, and while servo power is off, also when the emergency stop has cut it. That is how the controller learns that its last command is void. If an encoder keeps working without servo power, the driver has to look at the power too. With PWM servos, also stop the pulses: the timer goes on repeating the last one.
 - Ask each servo at least 200 times per second. Below 100, a joint that somebody pushes may look like one with a failed encoder. Do not filter the angles: a filter hides the leap that gives a wrong one away. If the servos have a speed limit of their own, set it to 5 rad/s. `servo_task` relies on no joint being faster, and then no fault can make the arm hit harder.
 - Does a joint settle beside its command? Then `servo_task` needs a correction for such steady errors (in `pick_task` it would only work during a pick), because a pick times out when the hand comes to rest more than 3 mm beside its goal. For the yaw or the shoulder that is 0.7° at 23 cm, and 0.5° at 33 cm. A wider tolerance would only close the hand beside the object.
@@ -311,7 +311,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 ### M3. Real picks
 
 - Fill `grip_force` from the gripper's motor current, its load reading or a sensor. Without it the arm cannot tell a grip from an empty hand.
-- Set the opening and force for your objects in `presets[]`. Then raise the speed step by step.
+- Add your objects to `presets[]` under names of their own, with their opening and force. The tests and the simulators need the three that are there. Then raise `SPEED` step by step, up to 1.
 - After a reset, the hand stays closed only if it feels a load before the arm starts. A motor current is zero until the gripper gets a command, so with that a reset drops the part. After a power cut, return NaN until the current is right again. Otherwise a goal that comes first opens the loaded hand.
 
 **Done when**, commanded from ROS, 18 of 20 picks from 5 marked spots succeed, 5 of 5 picks of an empty spot report "gripper closed on nothing", and a pick with the cable pulled half-way still finishes.

@@ -18,6 +18,7 @@ float sim_droop[4];                                               /* each joint 
 float sim_slow = 1.0f;                                            /* the shoulder turns by at most this much per ms [rad] */
 unsigned sim_commands;                                            /* how many commands the servos were sent ... */
 float sim_gap, sim_step;                                          /* ... how far one was from its joint, and from the one before it, at most [rad] */
+float sim_grip_step;                                              /* ... and the same for the opening [m] */
 static joints_t last;                                             /* the newest command */
 static bool valid, moved;                                         /* it still counts; the servos have moved in this ms */
 static joints_t pos = { .q = { 0.3f, 1.4f, -1.7f, -1.27f }, .grip = 0.01f };
@@ -48,6 +49,7 @@ void board_servo_write(const joints_t *c) {
         if (!(gap <= sim_gap)) sim_gap = isnan(gap) ? INFINITY : gap;
         if (sim_commands) sim_step = fmaxf(sim_step, fabsf(c->q[i] - last.q[i]));
     }
+    if (sim_commands) sim_grip_step = fmaxf(sim_grip_step, fabsf(c->grip - last.grip));
     if (!isfinite(c->grip)) sim_gap = INFINITY;
     sim_commands++;
     last = *c;
@@ -62,7 +64,10 @@ bool board_servo_read(joint_state_t *n) {
     memcpy(n->q, pos.q, sizeof n->q);
     n->grip = sim_invalid_grip ? NAN : sim_zero_grip ? 0.0f : pos.grip;
     n->grip_force = sim_invalid_force ? NAN : sim_zero_force ? 0.0f : sim_touched ? 1.0f : force;
-    for (int i = 0; i < 4; i++) if (sim_dead_encoder == i + 1 || sim_dead_encoder == 5) n->q[i] *= sim_signal;
+    for (int i = 0; i < 4; i++) {
+        if (sim_dead_encoder == 5) n->q[i] *= sim_signal;
+        if (sim_dead_encoder == i + 1) n->q[i] = fabsf(n->q[i]) > 0.15f ? n->q[i] * sim_signal : 1.0f;   /* 1 where 0 is about right */
+    }
     if (sim_hanging) *n = before;
     before = *n;
     unsigned nth = sim_flaky ? ++sim_reads % 60u : 0u;

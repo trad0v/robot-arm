@@ -4,13 +4,21 @@
 TOPIC_STORAGE(pick_cmd); TOPIC_STORAGE(pick_cancel); TOPIC_STORAGE(pick_status);
 TOPIC_STORAGE(joint_target); TOPIC_STORAGE(joint_state);
 
-/* ---- kinematics: yaw + 2-link + wrist, tool pointing straight down. Measure these on your arm. ---- */
+/* ---- kinematics: yaw + 2-link + wrist, tool pointing straight down. The numbers of your own arm go into MY_ARM in the Makefile. ---- */
+#if !defined BASE_H && !defined L1 && !defined L2 && !defined TOOL     /* the example arm. For another one, give all four and SPEED */
 #define BASE_H 0.10f                                           /* shoulder axis above the table, metres */
 #define L1     0.20f                                           /* shoulder to elbow */
 #define L2     0.18f                                           /* elbow to wrist */
 #define TOOL   0.08f                                           /* wrist to fingertips */
+#ifndef SPEED
+#define SPEED  1.0f                                            /* 1: joints up to 2 rad/s, hand up to 0.3 m/s; 0.25 is a quarter of that */
+#endif
+#endif
+_Static_assert(SPEED > 0 && SPEED <= 1, "SPEED is a part of the full speed: above 0, at most 1");
 /* Where a small step of the hand would make a joint leap: */
+#ifndef R_MIN
 #define R_MIN   0.08f                                          /* above the base axis, yaw would have to spin */
+#endif
 #define YAW_MAX 2.6f                                           /* behind the base, +180 and -180 degrees are a full turn apart */
 #define BEND    0.95f                                          /* cosine of the elbow: fully stretched or folded, it would snap */
 #define HALF_PI 1.5707963f
@@ -33,8 +41,8 @@ vec3_t arm_fk(const float q[4]) {
 }
 
 /* ---- servo task: fastest, never waits for anyone ---- */
-#define JOINT_STEP 0.002f                                      /* per 1 ms: 2 rad/s */
-#define GRIP_STEP  0.0002f                                     /* per 1 ms: 0.2 m/s */
+#define JOINT_STEP (0.002f * SPEED)                            /* per 1 ms: 2 rad/s */
+#define GRIP_STEP  (0.0002f * SPEED)                           /* per 1 ms: 0.2 m/s */
 #define EMPTY_GRIP 0.001f                                      /* metres: closer than this, there is nothing between the fingers */
 #define SILENT_MS  20u                                         /* no answer for this long: the servos may have been without power.
                                                                   Afterwards, the joints have to answer for this long without a jump */
@@ -279,9 +287,9 @@ void pick_task(void) {
     }
 
     vec3_t goal = job.at;
-    float speed = 0.0030f, grip = job.open_width;              /* metres per 10 ms step */
+    float speed = 0.0030f * SPEED, grip = job.open_width;      /* metres per 10 ms step */
     if (st.phase == PICK_APPROACH || st.phase == PICK_LIFT) goal.z += HOVER;
-    if (st.phase == PICK_DESCEND) speed = 0.0010f;
+    if (st.phase == PICK_DESCEND) speed = 0.0010f * SPEED;
     if (st.phase >= PICK_GRIP) grip = 0.0f;                    /* close; the object stops the fingers */
     if (joint_target_read(&prior))                               /* a joint fell behind: wait for it, so the hand stays on its line */
         for (int i = 0; i < 4; i++) if (fabsf(prior.pose.q[i] - now.q[i]) > MAX_LAG) speed = 0.0f;
@@ -328,7 +336,7 @@ void pick_task(void) {
     default: break;
     }
     if (st.phase != before) since = 0;
-    else if (++since > 1500u) { st.phase = PICK_FAILED; st.why = "timed out"; }   /* 15 s in one phase */
+    else if (++since > (uint32_t)(1500.0f / (SPEED))) { st.phase = PICK_FAILED; st.why = "timed out"; }   /* 15 s in one phase, more for a slower arm */
     if (st.phase == PICK_FAILED) {
         stop_at(&now, &st, PICK_FAILED, st.why);
         return;

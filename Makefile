@@ -6,11 +6,18 @@ P := third_party/pico-ros
 Z := $(P)/thirdparty/zenoh-pico
 U := $(P)/thirdparty/Micro-CDR
 ROS_PYTHON ?= python3
+# Your own arm: take the # off the last of these lines, and give its four lengths in metres (see arm/arm.c) and its speed (up to 1).
+# `make check-my-arm` then tests this arm. It says so if the arm needs a larger R_MIN (-DR_MIN=0.10f), as with links of very different
+# lengths. Also add $(MY_ARM) to the compiler line of your board, or its firmware stays the one for the example arm, at full speed.
+# Write the numbers here, not on the command line: only a change of this file compiles the board again.
+# The emulated boards and the simulators keep the example arm, because their tests need it. Bazel does not read this line.
+# MY_ARM := -DBASE_H=0.224f -DL1=0.135f -DL2=0.130f -DTOOL=0.109f -DSPEED=0.25f
 
 # ---- one compiler line per variant ----
 ARM := arm-none-eabi-gcc -mthumb -Os -ffunction-sections -fdata-sections
 M4F := $(ARM) -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-CC_m3   := $(ARM) -flto=auto -mcpu=cortex-m3 -DCPU_HZ=25000000u -DPORT_POOL_BYTES=11264u   # link-time optimisation makes it fit the 64 KB of an STM32F103C8
+# link-time optimisation makes it fit the 64 KB of an STM32F103C8
+CC_m3   := $(ARM) -flto=auto -mcpu=cortex-m3 -DCPU_HZ=25000000u -DPORT_POOL_BYTES=11264u
 CC_m4f  := $(M4F) -DCPU_HZ=25000000u
 CC_m33  := $(ARM) -mcpu=cortex-m33 -mfpu=fpv5-sp-d16 -mfloat-abi=hard -DCPU_HZ=20000000u -DUART1_BASE=0x50201000u -DUART1_IRQ=35
 CC_f405 := $(M4F) -DCPU_HZ=168000000u
@@ -26,6 +33,10 @@ BOARD_f405 := core/rt boards/stm32f405/board
 BOARD_pc   := boards/pc/board
 CHIPS := m3 m4f m33 f405
 VARIANTS := $(CHIPS) pc
+ifneq ($(MY_ARM),)
+$(if $(findstring -DSPEED=,$(MY_ARM)),,$(error MY_ARM needs -DSPEED=, or the arm moves at full speed))
+$(if $(findstring $(MY_ARM),$(foreach v,$(VARIANTS),$(CC_$(v)))),,$(warning No compiler line has $$(MY_ARM) yet: every firmware is for the example arm, at full speed))
+endif
 
 # ---- what goes in ----
 INC := -Icore -Iarm -Iros -Iport -Iboards -isystem $(P)/src -isystem $(Z)/include -isystem $(U)/include -isystem $(P)/thirdparty/config
@@ -100,6 +111,14 @@ check-speed-m3: build/m3/speed.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/speed_m3.txt 2>&1; echo "== Cortex-M3"; cat build/speed_m3.txt; grep -q pick_task build/speed_m3.txt
 check-speed-m4f: build/m4f/speed.elf
 	@$(QEMU) -M mps2-an386 -kernel $< > build/speed_m4f.txt 2>&1; echo "== Cortex-M4F"; cat build/speed_m4f.txt; grep -q pick_task build/speed_m4f.txt
+# the same for your own arm. Until you give its numbers: the lengths of the CAD, at half the speed
+TEST_ARM := $(or $(MY_ARM),-DBASE_H=0.224f -DL1=0.135f -DL2=0.130f -DTOOL=0.109f -DSPEED=0.5f)
+check: check-my-arm
+.PHONY: check-my-arm
+check-my-arm: check-arm
+	@mkdir -p build
+	@$(CC_pc) $(STRICT) $(DEF) -Icore -Iarm $(TEST_ARM) test/arm_test.c test/sim.c arm/arm.c -lm -o build/my_arm_test
+	@echo "== the same with $(TEST_ARM)"; build/my_arm_test
 
 # ---- tests with ROS 2 ----
 acceptance: $(VARIANTS:%=accept-%)
