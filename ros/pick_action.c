@@ -156,6 +156,7 @@ bool pick_action_start(const char *locator) {
         && advertise(&pub_status, "arm/pick/_action/status", "action_msgs::msg::dds_::GoalStatusArray", H_STATUS);
     port_read_timeout(0);
     heard_ms = spoke_ms = rt_ms();
+    if (ok && goal_seq) publish_status(active ? ST_EXECUTING : final_status);     /* the last one may have gone into a dead cable */
     return ok;
 }
 

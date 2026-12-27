@@ -178,6 +178,12 @@ export RMW_IMPLEMENTATION=rmw_zenoh_cpp
 ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, position: {x: 0.25, y: 0.05, z: 0.02}}'
 ```
 
+**After a disturbance on the cable.** The arm sends its status when the state of a goal changes, and each time the link comes up. Only programs that are subscribed at that moment get it, so subscribe before you send a goal. A damaged message from the PC is lost, and neither side says so. Repeat a cancel request until it is answered. A damaged message from the arm makes the router close the link ("CRC does not match" in its log), and the arm is away for about 3 s.
+
+If a goal is not answered, do not send another one yet: the arm may be carrying it out, and without the answer the client has no goal handle. Compare the goal ID in the status topic with the last one you saw. If it is new, the arm has your goal: ask for its result with a plain service client, as below. (A program that has just started cannot tell this way, because after each reconnect the arm repeats the status of its last goal, whoever sent it.) If no new one appears within 5 s, the goal was lost: send it again. The arm refuses it if it is busy or still holds something. In Python you can choose the ID yourself, with `send_goal_async(goal, goal_uuid=...)`.
+
+**Asking for a result again, from C++.** `rclcpp_action` sends only one result request for each goal handle, so a second `async_get_result()` waits for the lost answer for ever. Send the goal ID with a plain service client for `arm_msgs::action::Pick::Impl::GetResultService` on `/arm/pick/_action/get_result`. `rclpy` sends a new request each time.
+
 **Wire format, for work on `ros/`**
 
 - An action is three services and two topics: `_action/send_goal`, `_action/cancel_goal`, `_action/get_result`, `_action/feedback`, `_action/status`. All five must exist, or ROS clients wait for ever.
@@ -216,7 +222,7 @@ test/        arm_test.c              the arm logic on a PC, with simulated servo
              speed.c                 instruction counts
              trace.c                 host CSV traces for the architecture diagrams
              rig.py cable.py         emulated board, pluggable cable, ROS 2 router
-             acceptance.py           29 checks through the normal ROS 2 action client
+             acceptance.py           30 checks through the normal ROS 2 action client
 third_party/  fetch.sh changes.patch  Pico-ROS 3519af8 with zenoh-pico 1.9.0 and Micro-CDR, plus our changes
 ros_ws/      src/arm_msgs            the Pick action and companion interface definitions
 tools/       export_plan.py          writes the single-file form of this plan (add new files to its list)
@@ -238,7 +244,7 @@ make -j4 -O check                           # a few seconds, no ROS needed
 source /opt/ros/jazzy/setup.bash
 (cd ros_ws && colcon build)
 source ros_ws/install/setup.bash
-make -j4 -O acceptance                      # half a minute, against real ROS 2 (if python3 is not 3.12, add ROS_PYTHON=/usr/bin/python3.12)
+make -j4 -O acceptance                      # about a minute, against real ROS 2 (if python3 is not 3.12, add ROS_PYTHON=/usr/bin/python3.12)
 python3 test/rig.py m3                      # an emulated arm to play with; it prints the commands to type
 ```
 
@@ -260,7 +266,7 @@ Do them in order. Each has a test that passes or fails; do not start the next on
 
 ### M0. Reproduce the starting point (no hardware)
 
-Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (145 checks).
+Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (150 checks).
 
 ### M1. A real board, still with the simulated arm
 

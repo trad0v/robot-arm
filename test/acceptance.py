@@ -7,7 +7,8 @@ rig = Rig(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 921600)   # be
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from action_msgs.msg import GoalStatus as S
+from rclpy.qos import qos_profile_action_status_default
+from action_msgs.msg import GoalStatus as S, GoalStatusArray
 from arm_msgs.action import Pick
 rclpy.init(); node = Node('acceptance'); arm = ActionClient(node, Pick, '/arm/pick'); bad = []
 BOLT = (0.25, 0.05, 0.02)
@@ -69,12 +70,16 @@ check('loaded hand refuses another pick', rejected(send(BOLT)))
 check('rejection preserves previous result', is_ok(result(success_handle)))
 
 # ---- cable pulled in the middle of a pick ----
+told = []; node.create_subscription(GoalStatusArray, '/arm/pick/_action/status', lambda m: told.append(m.status_list[-1].status), qos_profile_action_status_default)
 fresh_fixture()
 h = send(BOLT); until(lambda: 'phase 2' in rig.log()[-1], 5); rig.cable_out(); seen = len(rig.log())
 gone = until(lambda: not arm.server_is_ready(), 8); check('cable out: ROS notices', gone is not None, f'{gone or 0:.1f} s')
-done = until(lambda: any('holding object' in l for l in rig.log()[seen:]), 5); check('cable out: the arm finishes the pick alone', done is not None)
+until(lambda: any('holding object' in l for l in rig.log()[seen:]), 5)
 until(lambda: 'link lost' in rig.log()[-1], 5); rig.cable_in()
 back = until(arm.server_is_ready, 8); check('cable in: ROS sees the arm again', back is not None, f'{back or 0:.1f} s')
+first = lambda: next((l for up, l in zip(rig.log()[seen:], rig.log()[seen + 1:]) if 'link up' in up), ''); until(first, 2)      # what the arm did meanwhile
+check('cable out: the arm finished the pick alone', 'holding object' in first(), first())
+until(lambda: told[-1:] == [S.STATUS_SUCCEEDED], 2); check('cable in: the status topic says how that pick ended', told[-1:] == [S.STATUS_SUCCEEDED], told)
 r = result(h); check('cable in: the result of that pick is still there', is_ok(r), text(r))
 check('cable in: retained load blocks a new pick', rejected(send(BOLT)))
 for fault in ('damage 1', 'lose 2'):                  # the plug bounces: one of the router's two answers in the handshake arrives damaged, or not at all
