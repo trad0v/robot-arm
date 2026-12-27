@@ -5,6 +5,7 @@
 /ros_ws/install/
 /third_party/pico-ros/
 /port/zenoh_generic_config.h
+/port/zenoh-pico/
 /arm-os-plan.md
 __pycache__/
 *.pyc

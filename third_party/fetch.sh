@@ -3,12 +3,17 @@
 # It never deletes anything: if a download was interrupted, remove third_party/pico-ros yourself and run it again.
 set -e
 cd "$(dirname "$0")"
-if [ -e pico-ros/.patched ]; then echo "third_party/pico-ros is ready"; exit 0; fi
-if [ -e pico-ros ]; then echo "third_party/pico-ros exists but is incomplete: remove it, then run this again"; exit 1; fi
+commit=3519af8cae16d1289c3ff6e796dbb03f80d9531c
+want="$commit $(sha256sum < changes.patch)"                     # kept in pico-ros/.patched, to notice when either changes
+if [ "$(cat pico-ros/.patched 2>/dev/null)" = "$want" ]; then
+    for f in changes.patch fetch.sh; do [ pico-ros/.patched -nt $f ] || touch pico-ros/.patched; done   # make compares the times
+    echo "third_party/pico-ros is ready"; exit 0
+fi
+if [ -e pico-ros ]; then echo "third_party/pico-ros is incomplete or not the version that belongs to this commit: remove it, then run make fetch"; exit 1; fi
 git clone -q https://github.com/Pico-ROS/Pico-ROS-software pico-ros
 cd pico-ros
-git checkout -q 3519af8cae16d1289c3ff6e796dbb03f80d9531c
+git checkout -q "$commit"
 git submodule -q update --init thirdparty/zenoh-pico thirdparty/Micro-CDR
 patch -s -p1 < ../changes.patch
-touch .patched
+echo "$want" > .patched
 echo "third_party/pico-ros is ready"

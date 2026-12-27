@@ -27,7 +27,7 @@ A prompt to give with it:
 
 **Rules for whoever builds this**
 
-1. `core/` and `arm/` never include anything from ROS or Zenoh. The Bazel build enforces it.
+1. `core/` and `arm/` never include anything from ROS or Zenoh. Both builds enforce it.
 2. Every topic has one writer. Publish with a pointer; the topic copies the message. Never store a pointer you were given.
 3. Tasks never wait. No delays, printing, memory allocation or link access in a task. Anything slow belongs in the background loop.
 4. Only the ROS link allocates memory, and only from its own fixed pool.
@@ -322,7 +322,7 @@ Almost all of these cost a failure during development. The code already handles 
 |---|---|---|
 | The router ignores every serial packet | Zenoh's serial checksum is not the usual CRC-32. It uses the constant 0x04C11DB7 with right shifts, so CRC hardware and standard libraries give other values | Own table in `port/port.c` |
 | Router log: "Recv buffer is too small" | The ROS router refuses a serial link with packets under 1500 bytes | `BATCH_UNICAST_SIZE` is 1500 and the receive buffer 2048. Our own serial framing needs no packet buffers; the library's needs about four of 1.5 KB |
-| Connecting never returns | `_ZP_EXECUTOR_MAX_NUM_FUTURES` differs from `Z_RUNTIME_MAX_TASKS` | Both are 8 |
+| Connecting never returns | `_ZP_EXECUTOR_MAX_NUM_FUTURES` differs from `Z_RUNTIME_MAX_TASKS` | Both are 8; `port/port.c` does not compile if they differ |
 | The link starts again and again, and the board log says the memory pool is full | Too little memory, for example after adding a publisher. zenoh-pico does not survive a failed allocation everywhere: goals went unanswered or the board crashed | `z_malloc()` never returns NULL. It jumps back to `main()`, which starts the link again with an empty pool; the tasks carry on. Raise `PORT_POOL_BYTES` |
 | Messages cross the cable although nobody listens | `INTEREST` is switched off in `port/make_config.py`. It would prevent that, but takes 7 KB of flash and 1.4 KB of the memory pool | Off on purpose. Switch it on for a chip with room to spare |
 | Undefined `_sbrk` or a missing handler with `-flto` | Link-time optimisation drops functions that only the C library or the hardware calls | Mark them `__attribute__((used))` |

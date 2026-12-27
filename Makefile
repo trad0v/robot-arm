@@ -42,12 +42,15 @@ all: $(VARIANTS:%=build/%/arm.elf) build/m3/stress.elf build/m3/speed.elf build/
 
 comma := ,
 define variant
-build/$(1)/third_party/%.o: third_party/%.c port/zenoh_generic_config.h Makefile
+build/$(1)/third_party/%.o: third_party/%.c port/zenoh_generic_platform.h port/zenoh_generic_config.h Makefile
 	@mkdir -p $$(@D)
 	@$(CC_$(1)) -w $(DEF) $(INC) -c $$< -o $$@
 build/$(1)/%.o: %.c $(wildcard core/*.h arm/*.h ros/*.h port/*.h boards/*.h) port/zenoh_generic_config.h Makefile
 	@mkdir -p $$(@D)
-	@$(CC_$(1)) $(STRICT) $(DEF) $(INC) -c $$< -o $$@
+	@$(CC_$(1)) $(STRICT) $(DEF) $$(INC) -c $$< -o $$@
+# core/ and arm/ cannot see a header of ROS or Zenoh
+build/$(1)/core/%.o: INC := -Icore
+build/$(1)/arm/%.o: INC := -Icore -Iarm
 build/$(1)/arm.elf: $(patsubst %,build/$(1)/%.o,$(APP) $(LIBS) $(BOARD_$(1)))
 build/$(1)/stress.elf: $(patsubst %,build/$(1)/%.o,test/stress test/fasttick $(BOARD_$(1)))
 build/$(1)/speed.elf: $(patsubst %,build/$(1)/%.o,test/speed arm/arm test/sim $(BOARD_$(1)))
@@ -57,8 +60,12 @@ build/$(1)/%.elf: $(LD_$(1)) $(if $(LD_$(1)),boards/sections.ld)
 endef
 $(foreach v,$(VARIANTS),$(eval $(call variant,$(v))))
 
-port/zenoh_generic_config.h: port/make_config.py
+port/zenoh_generic_config.h: port/make_config.py $(P)/.patched
 	python3 port/make_config.py $(Z)
+# a missing, incomplete or outdated library stops make here, and after a new fetch everything that uses it is compiled again
+$(P)/.patched: third_party/changes.patch third_party/fetch.sh $(if $(wildcard $(P)/.patched),,no-library)
+	@[ -e $(P) ] || { echo "$(P) is missing: run make fetch"; exit 1; }
+	@bash third_party/fetch.sh
 
 # no-sanitize=shift: zenoh-pico's own serial.c, used here as the reference, shifts a byte into the sign bit
 build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) port/zenoh_generic_config.h Makefile
@@ -67,7 +74,7 @@ build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) 
 
 build/arm_test: test/arm_test.c test/sim.c arm/arm.c arm/arm.h core/rt.h Makefile
 	@mkdir -p build
-	@$(CC_pc) $(STRICT) $(DEF) $(INC) $(filter %.c,$^) -lm -o $@
+	@$(CC_pc) $(STRICT) $(DEF) -Icore -Iarm $(filter %.c,$^) -lm -o $@
 
 # ---- tests without ROS ----
 # -icount shift=0 makes one instruction last one nanosecond, so results repeat exactly
@@ -95,5 +102,5 @@ accept-%: build/%/arm.elf
 
 fetch:
 	bash third_party/fetch.sh
-.PHONY: all check acceptance fetch check-types
+.PHONY: all check acceptance fetch check-types no-library
 .SECONDARY:
