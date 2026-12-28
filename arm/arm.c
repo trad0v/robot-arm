@@ -67,12 +67,18 @@ void servo_task(void) {
     static uint32_t wrong;                                     /* ms with an impossible angle, at most WRONG_MS */
     static uint32_t zeros;                                     /* answers in a row that say the fingers have leapt shut, at most WRONG_MS */
     static uint32_t empty;                                     /* answers in a row since the hand was told to shut, and it feels nothing */
-    static uint32_t stale;                                     /* targets up to this one are from before the silence */
+    static uint32_t stale;                                     /* targets up to this one are from before the last stop */
+    static bool stop;                                          /* hold the next pose that can be trusted */
+    static uint32_t cut;                                       /* servo power has failed: ms for which pick_task still has to hear of it */
     static const joint_state_t unknown = { { NAN, NAN, NAN, NAN }, NAN, NAN };
     joint_state_t now;
     joint_target_t target;
     bool failed = wrong == WRONG_MS;                           /* for good: only a reset helps */
 
+    bool fresh = joint_target_count() != stale && joint_target_read(&target);
+    if (fresh && target.mode == TARGET_HOLD) stop = true;      /* remember it: the sensors may be wrong right now, and a new goal may overwrite it */
+    if (board_servo_power_lost()) { stop = true; cut = SILENT_MS; }                   /* however briefly: the last command is void */
+    if (cut) joint_state_publish(&unknown);                    /* ends the pick */
     if (!board_servo_read(&now) || !joints_known(&now) || !(started || isfinite(now.grip_force))) {
         /* Send nothing: servos that get their power back would leap to it. At power-up, wait for the force as well: the hand may
            hold something. */
@@ -112,34 +118,36 @@ void servo_task(void) {
         if (failed || steady < SILENT_MS || doubt) return;     /* for all readers the state is still unknown */
         if (now.grip > opening + APART) cmd.grip = INFINITY;   /* pulled apart, perhaps to get something out: they stay like this */
         if (cmd.grip >= opening - EMPTY_GRIP) leap = false;    /* the hand was open, so it holds nothing: a 0 that has lasted this long is true */
-        hold(&cmd, now.q, now.grip);
-        started = true;
+        started = stop = true;
         off = false;
-        stale = joint_target_count();
     }
     /* Fingers that were opening are further by now, but a guess does not count as open. A wrong 0 can last. It is true if a
        closed hand feels nothing either, for as long as slow fingers need to close. */
     if (doubt) now.grip = opening = fmaxf(opening, towards(opening, cmd.grip - 3.0f * EMPTY_GRIP, GRIP_STEP));
     else if (!leap || empty > 5u * WRONG_MS) opening = now.grip;
     if (failed || !possible) {
-        /* Stand still, and say so every time: after a blink of the power, the servos wait for a command. */
+        /* Stand still: repeat the last command. After a power cut there is none until a pose can be trusted. */
         if (failed) joint_state_publish(&unknown);
         else if (++wrong == WRONG_MS)                          /* the other angles and the opening may be wrong, too: turn no further than this, and leave the fingers */
             for (int i = 0; i < 4; i++) cmd.q[i] = towards(cmd.q[i], seen[i], MAX_AHEAD);
-        board_servo_write(&cmd);
+        if (!(cut && stop)) board_servo_write(&cmd);
         return;
     }
     wrong = 0;
-    joint_state_publish(&now);
-    if (joint_target_count() != stale && joint_target_read(&target)) {
-        if (target.mode == TARGET_HOLD) hold(&cmd, target.pose.q, target.pose.grip);
-        else {
-            for (int i = 0; i < 4; i++) {                      /* somebody may have pushed the arm further away than that: then, only closer */
-                float next = towards(cmd.q[i], target.pose.q[i], JOINT_STEP), gap = fabsf(cmd.q[i] - now.q[i]);
-                if (fabsf(next - now.q[i]) < fmaxf(gap, MAX_AHEAD)) cmd.q[i] = next;
-            }
-            cmd.grip = towards(cmd.grip, target.pose.grip, GRIP_STEP);
+    if (!cut) joint_state_publish(&now);
+    if (stop) {                                                /* once: a loaded arm hangs a little below its command, and would sink each time */
+        hold(&cmd, now.q, now.grip);
+        stop = false;
+        stale = joint_target_count();
+    } else if (cut) {                                          /* pick_task may send one more target before it hears of the power cut */
+        cut--;
+        stale = joint_target_count();
+    } else if (fresh) {
+        for (int i = 0; i < 4; i++) {                          /* somebody may have pushed the arm further away than that: then, only closer */
+            float next = towards(cmd.q[i], target.pose.q[i], JOINT_STEP), gap = fabsf(cmd.q[i] - now.q[i]);
+            if (fabsf(next - now.q[i]) < fmaxf(gap, MAX_AHEAD)) cmd.q[i] = next;
         }
+        cmd.grip = towards(cmd.grip, target.pose.grip, GRIP_STEP);
     }
     board_servo_write(&cmd);
 }
@@ -179,8 +187,7 @@ bool pick_ready(void) {
 
 static bool moving;                                            /* the job has sent the servos somewhere */
 static void stop_at(const joint_state_t *now, pick_status_t *st, pick_phase_t phase, const char *why) {
-    joint_target_t stop = { .pose.grip = now->grip, .mode = TARGET_HOLD };
-    memcpy(stop.pose.q, now->q, sizeof stop.pose.q);
+    static const joint_target_t stop = { .mode = TARGET_HOLD };
     /* Not if the arm stands still already: it hangs a little below its command, and would sink by that much each time.
        Not if the joints are unknown either: servo_task then finds a pose to hold by itself. */
     if (moving && joints_known(now)) joint_target_publish(&stop);
@@ -199,19 +206,22 @@ void pick_task(void) {
     static pick_status_t st;
     static vec3_t tip;                                         /* moving set-point for straight-line motion */
     static uint32_t since;                                     /* steps in this phase */
+    static uint32_t told;                                      /* how often servo_task had told the joints at the last run */
     pick_cmd_t cmd;
     joint_state_t now;
     joints_t out;
     joint_target_t prior;
+    bool news = joint_state_count() != told;                   /* no news: servo_task doubts a sensor, and the arm may be elsewhere by now */
+    told = joint_state_count();
     if (!joint_state_read(&now)) return;
 
-    if (pick_cmd_read(&cmd) && cmd.id != job.id) {             /* new job */
+    if (news && pick_cmd_read(&cmd) && cmd.id != job.id) {     /* new job. Its path begins where the arm is */
         job = cmd;
         moving = false;
         st = (pick_status_t){ .id = job.id, .phase = PICK_APPROACH, .why = "" };
         /* Recheck after admission, before opening the fingers. */
         if (!empty_hand(&now)) {
-            stop_at(&now, &st, PICK_FAILED, "gripper not empty or force unavailable");
+            stop_at(&now, &st, PICK_FAILED, joints_known(&now) ? "gripper not empty or force unavailable" : "joint feedback lost");
             return;
         }
         /* Start below the wrist, where the fingertips are once the tool points straight down. The first step turns it there. */
@@ -235,7 +245,7 @@ void pick_task(void) {
     if (st.phase == PICK_APPROACH || st.phase == PICK_LIFT) goal.z += HOVER;
     if (st.phase == PICK_DESCEND) speed = 0.0010f;
     if (st.phase >= PICK_GRIP) grip = 0.0f;                    /* close; the object stops the fingers */
-    if (joint_target_read(&prior))                               /* a joint fell behind: wait for it, so the hand stays on its line */
+    if (moving && joint_target_read(&prior))                   /* a joint fell behind: wait for it, so the hand stays on its line */
         for (int i = 0; i < 4; i++) if (fabsf(prior.pose.q[i] - now.q[i]) > MAX_LAG) speed = 0.0f;
 
     vec3_t next = goal, up = { tip.x, tip.y, goal.z };         /* rise before crossing, not to sweep along the table */

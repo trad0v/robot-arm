@@ -74,9 +74,9 @@ The preset must be `bolt`, `cup` or `generic`. Only the companion will resolve n
 |---|---|
 | A second pick could drop a held part | Check for an unloaded hand at admission and again before opening. Reject missing or invalid force samples. |
 | A point below the simulated table could pass inverse kinematics | Refuse negative Z. Abort if the initial vertical rise is impossible. Swept-volume collision checking is still needed. |
-| One missing joint sample became the command, and servo power came back to an old one | Send nothing while a joint is unknown and end the pick. Start again from the measured pose. The hardware driver must say when servo power is off. |
+| One missing joint sample became the command, and servo power came back to an old one | Send nothing while a joint is unknown and end the pick. Start again from the measured pose. The hardware driver must remember every loss of servo power, however short. |
 | A failed encoder could send the arm to a wrong pose | Do not use an angle that the joint cannot have, and stand still. If that lasts, refuse goals until a reset. |
-| A timeout left an active drive target | On cancellation or fault, publish measured joint angles. A closed hand keeps its command. |
+| A timeout left an active drive target | On cancellation or fault, hold the next measured pose that can be trusted. A closed hand keeps its command. |
 | Cable loss can leave the client unsure of the outcome | The controller continues locally. Query the same UUID after reconnecting. Only the latest accepted goal survives. A reset loses it. Reconcile the grip before retrying. |
 | Simulator and CAD geometry differ | The simulator uses 200/180 mm links. CAD uses 135/130 mm and adds wrist roll. Calibrate the model and constrain roll for four-axis operation. |
 | The simulated force keeps rising after lift begins | The preset selects a threshold. Hardware still requires grip regulation, calibrated load sensing, limits and an independent stop. |

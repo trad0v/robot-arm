@@ -91,7 +91,7 @@ flowchart LR
 
 **When the link drops**, the arm finishes the current pick. This is decided, so do not add a stop; `test/acceptance.py` pulls the cable in mid-pick and checks it. Afterwards the arm holds still, because no new command can arrive until the link is back. The result of that pick can still be fetched then.
 
-An emergency stop is a separate matter. It must cut servo power in hardware.
+An emergency stop is a separate matter. It must cut servo power in hardware. It also ends the pick, even if somebody only taps the button: the arm then waits for a new goal.
 
 ## 4. C interfaces
 
@@ -128,19 +128,23 @@ if (battery_read(&b)) { /* false until the first publish */ }
 | `boards/board.h` | serial port, random numbers, log text, stop | Every board file implements it |
 | `port/port.h` | memory pool, received bytes | The board's receive interrupt calls `port_rx_byte()` |
 
-**For a real arm you write two functions**, called every millisecond from `servo_task`. Both must return at once:
+**For a real arm you write three functions**, called every millisecond from `servo_task`. They must return at once:
 
 ```c
+bool board_servo_power_lost(void);           /* have the servos been without power since the last call, however briefly? */
 bool board_servo_read(joint_state_t *now);   /* joint angles, gripper opening, gripper force. false = joints not known */
 void board_servo_write(const joints_t *cmd); /* tracking is rate limited, HOLD reanchors to measured joints */
 ```
+
+The driver remembers a loss of servo power until `board_servo_power_lost()` has told it, and sends no command in between. A missing reply does not tell that, and a short cut fits between two replies.
 
 `grip_force` is in newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise: with any other value the arm refuses goals, and above 0 it closes the hand after a reset. NaN means unknown, and the arm does not start before the force has been valid for 20 ms. Without a sensor, return 0.
 
 `servo_task` does not trust every answer:
 
-- **No answer** (`false`, or an angle or an opening that is not a number). The servos may have lost their power, so it sends nothing. A lost reply or two changes nothing else. After 20 ms the pick fails, and older targets no longer count. Once the joints have answered for 20 ms without a jump, the arm holds the pose it is in. Fingers that are up to 5 mm further apart than before go back, so a closed hand closes again. Beyond that they stay: somebody may have pulled something out. At power-up, an answer without a valid force counts as none, because the hand may hold something.
-- **An impossible angle.** With power, a joint is on the way from its last angle to the last command, and turns at no more than 5 rad/s. An angle more than 0.05 rad (about 3°) away from there is wrong. `servo_task` does not use it and repeats its last command, so the arm stands still. After 100 ms the encoder counts as broken: the pick fails, and the arm holds its last known pose and refuses goals until a reset. No joint turns by more than 0.2 rad for that, because the other angles may be wrong, too. If servo power fails after that as well, it sends nothing until the reset, and a held part may fall.
+- **Servo power was gone**, even if only for a moment. The last command is void, the pick fails, and older targets no longer count. The arm holds the pose it is in and waits for a new goal. A closed hand closes again.
+- **No answer** (`false`, or an angle or an opening that is not a number). It sends nothing. A lost reply or two changes nothing else. After 20 ms the pick fails, too, and the joints may be anywhere. So they first have to answer for 20 ms without a jump, before the arm holds the pose it is in. Fingers that are up to 5 mm further apart than before go back, so a closed hand closes again. Beyond that they stay: somebody may have pulled something out. At power-up, an answer without a valid force counts as none, because the hand may hold something.
+- **An impossible angle.** With power, a joint is on the way from its last angle to the last command, and turns at no more than 5 rad/s. An angle more than 0.05 rad (about 3°) away from there is wrong. `servo_task` does not use it and repeats its last command, so the arm stands still. It remembers a stop that comes meanwhile, and holds the first pose that it can trust again. A new goal waits for that pose, too. After 100 ms the encoder counts as broken: the pick fails, and the arm holds its last known pose and refuses goals until a reset. No joint turns by more than 0.2 rad for that, because the other angles may be wrong, too. If servo power fails after that as well, it sends nothing until the reset, and a held part may fall.
 - **An opening that leaps to 0.** Fingers cannot do that, and believing it would close an open hand. So the last opening counts until the 0 has lasted for 100 ms. (Fingers that were opening count as going on, but not as open.) After a power cut or a reset, `servo_task` sends nothing until then. Only fingers less than 2 mm apart may read 0 at once.
 
 Some limits remain:
@@ -148,10 +152,11 @@ Some limits remain:
 - Smaller errors go unnoticed, and so does an angle that runs away at less than 5 rad/s. At the next stop, the arm then goes to where this angle says it is, as fast as the servos can. A wrong opening other than 0 is believed at once.
 - A joint that somebody forces to turn faster than 5 rad/s looks like one with a failed encoder.
 - A wrong angle on the way to the command is believed after some milliseconds. If the joint is blocked at that moment, its right angle then looks wrong, and the encoder counts as broken.
-- After a reset, a power cut or 20 ms without an answer, any pose that lasts is believed, even with a wrong angle in it. So find a broken sensor before you press reset.
+- The same happens if somebody pushes a joint away just while its own encoder is wrong. The arm then holds the last angle that it could trust, and the joint turns back there when it is let go.
+- After a reset or 20 ms without an answer, any pose that lasts is believed, even with a wrong angle in it. So find a broken sensor before you press reset.
 - An opening that stays at 0 closes the hand, then or at the next stop. A force that stays at 0 lets a held object fall at a reset, and at a power cut if the opening read 0 as well and is right again afterwards.
 - A soft object that pushes the fingers more than 5 mm apart while they have no power is not gripped again.
-- Under load the arm hangs a little below its command. Because it holds the measured pose, it sinks by that much each time the servos do not answer for 20 ms. A correction for steady errors in `servo_task` would end that.
+- Under load the arm hangs a little below its command. Because it holds the measured pose, it sinks by that much at each power cut, and each time the servos do not answer for 20 ms. A correction for steady errors in `servo_task` would end that.
 
 ## 5. What ROS 2 sees
 
@@ -176,10 +181,10 @@ float32 progress               # 0..1
 | Nothing there | `ABORTED`, "gripper closed on nothing" |
 | Object lost while lifting | `ABORTED`, "object slipped" |
 | A joint is blocked for 15 s | `ABORTED`, "timed out" |
-| Servo power is cut, or a servo stops answering | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
+| Servo power is cut, even for a moment, or a servo does not answer for 20 ms | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
 | An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset |
 | The way there crosses the edge of the workspace | `ABORTED`, "path leaves the workspace" |
-| Cancel | `CANCELED`. The controller requests the measured pose, so a blocked or pushed arm lets go. A closed hand stays closed |
+| Cancel | `CANCELED`. The arm holds the pose it is in, so a blocked or pushed arm lets go. A closed hand stays closed |
 | Cable out in mid-pick | The arm disappears from ROS after 2 s. Once it is visible again, ask for the result again and you get it. A request sent while the arm is away is never answered |
 | Arm reset in mid-pick | The result comes back as "unknown goal" |
 
@@ -287,7 +292,7 @@ Do them in order. Each has a test that passes or fails; do not start the next on
 
 ### M0. Reproduce the starting point (no hardware)
 
-Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (135 checks).
+Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times.
 
 ### M1. A real board, still with the simulated arm
 
@@ -303,16 +308,17 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 ### M2. Real servos
 
-- **Before the first movement:** an emergency stop that cuts servo power in hardware, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`).
+- **Before the first movement:** an emergency stop that cuts servo power in hardware and has a second contact for the processor, and a quarter of the speed (`JOINT_STEP`, `GRIP_STEP` and the two speeds in `pick_task`).
 - Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
 - Put joint limits, directions and zero offsets in that file. Measure your arm and set the lengths at the top of `arm/arm.c`. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; `test/arm_test.c` checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it. No command runs more than 0.2 rad (`MAX_AHEAD`) ahead of its joint, so a blocked joint does not leap when it comes free.
 - Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion.
-- Return `false` from `board_servo_read()` until every servo has answered once, when one stops answering, and while servo power is off, also when the emergency stop has cut it. That is how the controller learns that its last command is void. If an encoder keeps working without servo power, the driver has to look at the power too. With PWM servos, also stop the pulses: the timer goes on repeating the last one.
+- Return `false` from `board_servo_read()` until every servo has answered once, when one stops answering, and while servo power is off.
+- Let the second contact of the emergency stop and a monitor of the servo supply trigger an interrupt that sets a flag. `board_servo_power_lost()` returns the flag and clears it, but it stays set while the power is off. As long as it is set, `board_servo_write()` sends nothing. That is how the controller learns that its last command is void, even if somebody has only tapped the button and capacitors have carried the servos over it. The servos have to forget that command, too: stop the pulses of PWM servos in this interrupt, because the timer goes on repeating the last one, and switch off the torque of bus servos that keep their target.
 - Ask each servo at least 200 times per second. Below 100, a joint that somebody pushes may look like one with a failed encoder. Do not filter the angles: a filter hides the leap that gives a wrong one away. If the servos have a speed limit of their own, set it to 5 rad/s. `servo_task` relies on no joint being faster, and then no fault can make the arm hit harder.
 - Does a joint settle beside its command? Then `servo_task` needs a correction for such steady errors (in `pick_task` it would only work during a pick), because a pick times out when the hand comes to rest more than 3 mm beside its goal. For the yaw or the shoulder that is 0.7° at 23 cm, and 0.5° at 33 cm. A wider tolerance would only close the hand beside the object.
 
-**Done when** switching on does not move the arm, the emergency stop works with the processor halted, releasing it does not move the arm either, every joint follows a slow ±10° sweep within 2°, the hand comes to rest within 3 mm of its command by the joints' own reading, also with a load (`pick_task` waits for that, or times out), and it reaches 10 marked points within 5 mm.
+**Done when** switching on does not move the arm, the emergency stop works with the processor halted, releasing it does not move the arm either, not even after a tap on it in the middle of a pick, every joint follows a slow ±10° sweep within 2°, the hand comes to rest within 3 mm of its command by the joints' own reading, also with a load (`pick_task` waits for that, or times out), and it reaches 10 marked points within 5 mm.
 
 ### M3. Real picks
 
@@ -370,6 +376,8 @@ Almost all of these cost a failure during development. The code already handles 
 | The board freezes after a lost byte (seen coming, not suffered) | A receive overrun raises the serial interrupt as well. Left uncleared, it comes back at once, and no task runs until the next byte arrives | `boards/stm32f405/board.c` clears it by reading SR and then DR, and `overrun.c` next to it tests that, because the emulator never loses a byte. Every new board file has to do the same; an STM32H5 needs `USART_ICR`, and there the freeze would be permanent |
 | The arm leaps on some paths | Above the base, behind the base, and at full stretch a small step of the hand needs a large joint move | `arm_ik()` refuses those places, and the path waits for a joint that falls behind |
 | The arm leaps when servo power comes back (seen in simulation) | It sagged without power, and the last command is from before the cut | `servo_task` starts again from the measured pose and skips the targets published before that (`stale`) |
+| After a tap on the emergency stop, the arm finishes the old pick (seen in simulation) | The cut was shorter than the time for which lost replies are tolerated | The driver remembers every cut: `board_servo_power_lost()` |
+| After a cancel, the arm springs back by 0.3 rad (seen in simulation) | An encoder was wrong for a moment, somebody pushed the arm meanwhile, and the stop held the pose from before | A stop has no pose. `servo_task` remembers it and holds the next pose that it can trust (`stop`) |
 | A reset opens a loaded hand (seen in simulation) | Holding the measured opening leaves no squeeze | At start-up `servo_task` commands "closed" if it feels a load, even if that is only a touch |
 | ROS over TCP answers in 42 ms instead of 0.6 ms | Small packets are held back (Nagle's algorithm) | If you move to Ethernet, set `Z_FEATURE_TCP_NODELAY` to 1 |
 | Bazel applies the patch to the wrong file | It needs a `diff --git` line before each file | Keep those lines in `changes.patch` |

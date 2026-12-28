@@ -1,4 +1,5 @@
-/* Simulated servos plus one 30 mm wide object standing at (0.25, 0.05, 0.02). */
+/* Simulated servos plus one 30 mm wide object standing at (0.25, 0.05, 0.02), and an emergency stop at (0.20, 0.12, 0.06):
+   a hand that touches it takes servo power away for 5 ms. test/acceptance.py goes there. */
 #include "arm.h"
 #include <math.h>
 /* faults, for test/arm_test.c */
@@ -7,6 +8,7 @@ bool sim_invalid_force, sim_zero_force;                           /* the force r
 bool sim_invalid_grip, sim_zero_grip;                             /* the opening reads NaN; it reads 0 */
 bool sim_touched;                                                 /* somebody touches a finger */
 bool sim_unpowered, sim_flaky;                                    /* the servos neither move nor answer; fourteen samples in sixty are bad */
+unsigned sim_cut;                                                 /* right after the next sample, servo power fails for this many ms. 1: no sample is missing */
 unsigned sim_reads;                                               /* counts the samples meanwhile */
 int sim_dead_encoder;                                             /* this joint reads 0: 1 is the yaw, 4 the wrist, 5 all of them */
 float sim_signal;                                                 /* ... or its angle times this, while it fails slowly. May be NaN, too */
@@ -18,18 +20,23 @@ unsigned sim_commands;                                            /* how many co
 float sim_gap, sim_step;                                          /* ... how far one was from its joint, and from the one before it, at most [rad] */
 static joints_t last;                                             /* the newest command */
 static bool valid, moved;                                         /* it still counts; the servos have moved in this ms */
+static bool lost;                                                 /* servo power has failed since the controller last asked */
 static joints_t pos = { .q = { 0.3f, 1.4f, -1.7f, -1.27f }, .grip = 0.01f };
 static bool held, removed;
 static float force;
 bool sim_holding(void) { return held; }
 void sim_push(int joint, float by) { *(joint < 4 ? &pos.q[joint] : &pos.grip) += by; }        /* 4: the fingers */
 void sim_load(void) { pos.grip = 0.030f; held = true; force = 8.0f; }   /* start with the object in the hand */
+static bool at(vec3_t t, float x, float y, float z, float by) { return fabsf(t.x - x) < by && fabsf(t.y - y) < by && fabsf(t.z - z) < by; }
 /* 1 ms on the way to the newest command */
 static void move(void) {
+    static bool pressed;
     moved = true;
     for (int i = 0; i < 4 && !sim_jammed; i++) pos.q[i] += 0.05f * (last.q[i] - sim_droop[i] - pos.q[i]);
     vec3_t t = arm_fk(pos.q);
-    bool near = fabsf(t.x - 0.25f) < 0.015f && fabsf(t.y - 0.05f) < 0.015f && fabsf(t.z - 0.02f) < 0.015f;
+    bool near = at(t, 0.25f, 0.05f, 0.02f, 0.015f), press = at(t, 0.20f, 0.12f, 0.06f, 0.001f);
+    if (press && !pressed) sim_cut = 5;
+    pressed = press;
     float want = pos.grip + fmaxf(-sim_grip_speed, fminf(sim_grip_speed, 0.05f * (last.grip - pos.grip)));
     if (sim_stolen) removed = true;
     else if (pos.grip > 0.030f) removed = false;  /* restock only after reopening */
@@ -38,21 +45,31 @@ static void move(void) {
     force = held ? fminf(8.0f, force + 0.02f) : 0.0f;
 }
 void board_servo_write(const joints_t *c) {
+    sim_commands++;
+    if (lost) return;                                             /* the controller cannot know yet that this command is void */
     for (int i = 0; i < 4; i++) {
         float gap = fabsf(c->q[i] - pos.q[i]);
         if (!(gap <= sim_gap)) sim_gap = isnan(gap) ? INFINITY : gap;
-        if (sim_commands) sim_step = fmaxf(sim_step, fabsf(c->q[i] - last.q[i]));
+        if (sim_commands > 1u) sim_step = fmaxf(sim_step, fabsf(c->q[i] - last.q[i]));
     }
     if (!isfinite(c->grip)) sim_gap = INFINITY;
-    sim_commands++;
     last = *c;
     valid = true;
     if (!sim_unpowered) move();
 }
+bool board_servo_power_lost(void) {
+    bool since = lost || sim_unpowered;
+    lost = false;
+    return since;
+}
 bool board_servo_read(joint_state_t *n) {
     static joint_state_t before;
-    if (sim_unpowered) valid = false;                             /* with power back, they wait for a new command */
+    static unsigned dark;                                         /* this many more samples are missing after a cut */
+    bool power = !sim_unpowered && !dark;
+    if (dark) dark--;
+    if (!power) { valid = false; lost = true; }                   /* with power back, they wait for a new command */
     else if (valid && !moved) move();                             /* no command came in the last ms */
+    if (sim_cut) { dark = sim_cut - 1u; sim_cut = 0; valid = false; lost = true; }
     moved = false;
     memcpy(n->q, pos.q, sizeof n->q);
     n->grip = sim_invalid_grip ? NAN : sim_zero_grip ? 0.0f : pos.grip;
@@ -65,5 +82,5 @@ bool board_servo_read(joint_state_t *n) {
     if (nth == 14u) n->grip = NAN;                                /* the driver has not noticed this one either */
     if (sim_empty) { sim_empty--; memset(n, 0, sizeof *n); }
     if (sim_silence) { sim_silence--; return false; }
-    return !sim_unpowered && nth != 15u;
+    return power && nth != 15u;
 }
