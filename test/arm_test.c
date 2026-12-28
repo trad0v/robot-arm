@@ -896,10 +896,9 @@ int main(void) {
     bool clear = true, as_it_is = true;
     joints_t almost = { 0 };                                   /* on the table, the elbow about as far from stretched as from folded */
     for (float r = 0.08f; r < upper + fore; r += 0.005f) {
-        joints_t at = { 0 };
-        if (arm_ik((vec3_t){ r, 0.0f, 0.0003f }, 0.0f, &at) && fabsf(at.q[2] + 1.5708f) < fabsf(almost.q[2] + 1.5708f)) almost = at;
+        joints_t at = tilted((vec3_t){ r, 0.0f, 0.0003f }, 0.03f);
+        if (at.q[1] > 0.0f && fabsf(at.q[2] + 1.5708f) < fabsf(almost.q[2] + 1.5708f)) almost = at;      /* 0: out of reach */
     }
-    almost = tilted(arm_fk(almost.q), 0.03f);
     for (int how = 0; how < 4; how++) {
         const float *lying = how < 2 ? forward : almost.q;
         bool loaded = how % 2;
@@ -939,6 +938,7 @@ int main(void) {
     check("something gets into the hand while the arm rises, or the force is unavailable: stops, and the fingers do not open", stops > 100 && wrong == 0);
     check("from a tilted pose, they open only when the hand is upright and 1 cm higher", clear && openings == 4);
     check("from the table, a slightly tilted hand first goes up by 1 cm as it is, and then straightens up", as_it_is);
+    lay_down(forward);                                         /* it would have to be raised first */
     board_servo_read(&before);
     bool too_high = ended(pick("cup", high, NOTHING, 0), PICK_FAILED, "path leaves the workspace");
     board_servo_read(&after);
@@ -1012,6 +1012,7 @@ int main(void) {
           fast > 0.0f && fast < 0.0030f * SPEED + 0.0001f && fast_down > 0.0f && fast_down < 0.0010f * SPEED + 0.00005f);
     check("and it goes straight down", aside < 0.00005f);
     int n[3] = { 0 }; leap = lag = 0; srand(1);                /* anywhere to anywhere: every pick must end, no joint may leap */
+    sim_stolen = true;                                         /* a hand that starts beside the object would count as loaded */
     for (int i = 0; i < 1500; i++) {
         vec3_t at = { size * rnd(-0.45f, 0.45f), size * rnd(-0.45f, 0.45f), rnd(0.0f, top) };
         if (i % 5 == 0) {                                      /* as close to the base as an object of this height can be */
@@ -1022,9 +1023,8 @@ int main(void) {
             at.x *= inwards; at.y *= inwards;
         }
         pick_status_t st = pick("cup", at, NOTHING, 0);
-        if (sim_holding()) unload();
         if (st.phase == PICK_IDLE && strcmp(st.why, "refused") != 0) bad++;
-        n[st.phase == PICK_IDLE ? 0 : st.phase == PICK_DONE || ended(st, PICK_FAILED, "gripper closed on nothing") ? 2 : 1]++;
+        n[st.phase == PICK_IDLE ? 0 : ended(st, PICK_FAILED, "gripper closed on nothing") ? 2 : 1]++;
     }
     check("every goal that is accepted can be reached from everywhere. If not, raise R_MIN", n[1] == 0);
     printf("     random picks: %d refused, %d given up, %d carried out\n     joint targets: largest step %.3f rad in 10 ms, at most %.3f rad ahead of the arm\n", n[0], n[1], n[2], leap, lag);
