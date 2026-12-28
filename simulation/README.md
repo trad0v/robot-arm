@@ -44,7 +44,7 @@ Use RViz with fixed frame `arm_base`, best-effort Image and PointCloud2 displays
 
 ## Sensor assumptions
 
-The optical centers are 23 mm outward from the tool centerline, ±5 mm across it, and 41 mm (RGB) and 48 mm (ToF) above the tip. Both look inward by 24° from vertical. These provisional offsets maintain the board concept's 10 mm lateral and 7 mm axial separation. The simulator uses a vertical tool and 200/180 mm links. The physical CAD uses 135/130 mm links.
+The optical centers are 23 mm outward from the tool centerline, ±5 mm across it, and 41 mm (RGB) and 48 mm (ToF) above the tip. Both look inward by 24° from vertical. These provisional offsets maintain the board concept's 10 mm lateral and 7 mm axial separation. The CAD has no tilt yet: there the board faces along the fingers. The simulator uses a vertical tool and 200/180 mm links. The physical CAD uses 135/130 mm links.
 
 Each ToF zone samples the first surface along its center ray. Ranges outside 5–600 mm are invalid. These are synthetic settings with ideal geometry, no multipath, lens distortion or noise model. Finger returns are retained. A low reading alone cannot identify the object. No physical camera or LiDAR driver is included.
 
