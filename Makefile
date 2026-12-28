@@ -69,8 +69,10 @@ port/zenoh_generic_config.h: port/make_config.py | build/library
 $(shell bash third_party/fetch.sh --check > /dev/null && \
   ! { cmp -s $(P)/.patched build/library && grep -qsFf build/library port/zenoh_generic_config.h; } && \
   rm -rf build/library port/zenoh_generic_config.h build/frame_test $(VARIANTS:%=build/%))
-# Without the right library, every build that uses it stops here. The + lets a dry run (make -n) look as well.
-build/library: always
+# Without the right library, every build that uses it stops here, also in a folder that was built before this file existed: there, make
+# would skip it if it were not phony. The + lets a dry run (make -n) look as well.
+.PHONY: build/library
+build/library:
 	+@bash third_party/fetch.sh --check
 	@mkdir -p build; [ -e $@ ] || cp $(P)/.patched $@
 
@@ -101,7 +103,7 @@ check: check-library
 .PHONY: check-library
 # In a copy of its own. The header is made once, and not again after a new date. If it is from another library, or another library is
 # there now, everything goes that was made before, even with a date ahead of the clock. Then an empty and a wrong marker stop make,
-# newer and older than everything.
+# newer and older than everything, and also where the header is from before there was a build/library.
 COPY := MAKEFLAGS= make -C build/copy port/zenoh_generic_config.h
 check-library: build/library
 	@echo "== a library that does not belong to this commit stops make, whatever its date is"
@@ -117,6 +119,7 @@ check-library: build/library
 	@for marker in "" "another commit"; do for date in now 2001-01-01; do \
 	  printf "$$marker" > build/copy/$(P)/.patched; touch -d $$date build/copy/$(P)/.patched; \
 	  ! $(COPY) > build/copy.txt 2>&1 && grep -q 'not the version' build/copy.txt || { echo "make takes the marker '$$marker' of $$date"; exit 1; }; done; done
+	@rm build/copy/build/library; ! $(COPY) > build/copy.txt 2>&1 || { echo "make takes a wrong library in a folder that was built before"; exit 1; }
 check-types: port/zenoh_generic_config.h
 	@echo "== the F405 board file is not ready for a real board, and says so"
 	@$(CC_f405) -UEMULATED $(DEF) $(INC) -c boards/stm32f405/board.c -o /dev/null 2>&1 | grep -m1 -o 'Real board: add.*'
@@ -151,5 +154,5 @@ accept-%: build/%/arm.elf
 
 fetch:
 	bash third_party/fetch.sh
-.PHONY: all check acceptance fetch check-types always
+.PHONY: all check acceptance fetch check-types
 .SECONDARY:
