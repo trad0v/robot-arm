@@ -71,14 +71,15 @@ static bool refused(uint8_t number, const char *name, uint32_t length) {       /
 
 int main(void) {
     for (int i = 0; i < 100; i++) servo_task();                                /* now the joints are known, and the hand is empty */
-    sending = FAILS;     send_goal(1, "bolt", 5, 33); check("the answer cannot be sent: no job", pick_cmd_count() == 0);
-    sending = POOL_FULL; send_goal(1, "bolt", 5, 33); check("the memory pool is full while answering: no job", pick_cmd_count() == 0);
-    sending = WORKS;     send_goal(1, "bolt", 5, 0);  check("a request that cannot be answered: no job", pick_cmd_count() == 0 && client.replies == 0);
-    send_goal(1, "bolt", 5, 33);
+    /* The first ID is all zeros. The arm must not take that for the ID of its last goal: it has had none yet. */
+    sending = FAILS;     send_goal(0, "bolt", 5, 33); check("the answer cannot be sent: no job", pick_cmd_count() == 0);
+    sending = POOL_FULL; send_goal(0, "bolt", 5, 33); check("the memory pool is full while answering: no job", pick_cmd_count() == 0);
+    sending = WORKS;     send_goal(0, "bolt", 5, 0);  check("a request that cannot be answered: no job", pick_cmd_count() == 0 && client.replies == 0);
+    send_goal(0, "bolt", 5, 33);
     check("the client hears \"accepted\" before the arm gets the job", client.replies == 1 && client.accepted && client.jobs == 0 && pick_cmd_count() == 1);
     check("busy: the next goal is refused", refused(2, "bolt", 5));
     /* From here on the pick is over and the hand is empty, so only the goal itself can be wrong. */
-    active = false; check("the same goal again is refused, not carried out twice", refused(1, "bolt", 5));
+    active = false; check("the same goal again is refused, not carried out twice", refused(0, "bolt", 5));
     active = false; check("a goal without a name is refused", refused(3, NULL, 0));
     active = false; check("a name without its final zero is refused", refused(4, "bolt", 4));
     active = false; check("a name with a zero too many is refused", refused(5, "bolt\0", 6));
