@@ -10,6 +10,7 @@ int main(int argc, char **argv) {
     if (argc != 1 && !jam) return 2;
     pick_cmd_t job;
     if (!pick_plan("bolt", (vec3_t){0.25f, 0.05f, 0.02f}, &job)) return 1;
+    for (int i = 0; i < 100; i++) servo_task();                /* switched on: the controller finds its joints */
     job.id = 1;
     pick_cmd_publish(&job);
     puts("time_ms,phase,x_mm,y_mm,z_mm,opening_mm,force_n");

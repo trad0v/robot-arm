@@ -65,10 +65,13 @@ check('the same goal again is rejected, not carried out twice', rejected(once())
 h = send(BOLT); check('second pick while busy is rejected', bool(h) and h.accepted and rejected(send((0.20, 0.0, 0.05))))
 f = h.get_result_async(); c = wait(h.cancel_goal_async()); r = wait(f)
 check('cancel stops it', bool(c) and len(c.goals_canceling) == 1 and bool(r) and r.status == S.STATUS_CANCELED, text(r))
+r = result(send((0.20, 0.12, 0.02), 'generic'))       # on its way down the hand touches the emergency stop, see test/sim.c
+check('servo power is gone for 5 ms: the pick is aborted', bool(r) and r.status == S.STATUS_ABORTED and text(r) == 'joint feedback lost', text(r))
+time.sleep(0.5)                                       # the arm refuses goals until its joints have answered for 20 ms
 ph = []
 success_handle = send(BOLT, phases=ph)
 r = result(success_handle)
-check('pick succeeds after cancellation', is_ok(r), text(r))
+check('pick succeeds after cancellation and power cut', is_ok(r), text(r))
 check('feedback in order', ph == [('approach', 0.1), ('descend', 0.4), ('grip', 0.7), ('lift', 0.9)], ph)
 check('loaded hand refuses another pick', rejected(send(BOLT)))
 check('rejection preserves previous result', is_ok(result(success_handle)))

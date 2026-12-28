@@ -17,6 +17,7 @@ int main(void) {
     COST("read joint_target", 1000, joint_target_read(&target));
     COST("arm_fk", 200, sink = arm_fk(j.q).x);
     COST("arm_ik", 200, arm_ik(at, 0, &j));
+    for (int i = 0; i < 100; i++) servo_task();                                  /* switched on: it finds its joints, and ignores older targets */
     target.pose = j; joint_target_publish(&target); COST("servo_task + simulated servos", 200, servo_task());
     COST("board_servo_write (sim only)", 200, board_servo_write(&j));
     pick_cmd_t c = { .id = 1, .at = at, .open_width = 0.05f, .force = 2.0f }; board_servo_read(&st); joint_state_publish(&st); pick_cmd_publish(&c);
