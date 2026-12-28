@@ -1,11 +1,12 @@
 """Compare clean host builds, including compiler startup and linking."""
-import math
 from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import sys
 import time
+
+import pick_trace
 
 root, ftlc, out = map(Path, sys.argv[1:])
 gcc = shutil.which('gcc')
@@ -31,12 +32,13 @@ for name, source in [('pick', 'simulation/sample.c'), ('tests', 'test/arm_test.c
     print(f'{name}, median of 10 builds including link | GCC {g:.1f} ms | FTLC {f:.1f} ms | GCC time / FTLC time {g/f:.2f}x', flush=True)
     results = [subprocess.check_output([exe], cwd=root) for exe in binaries.values()]
     if name == 'pick':
-        a, b = ([[float(v) for v in row.split()] for row in res.splitlines()] for res in results)
-        # Whole numbers for time, phase and held. The others, in mm, N and radians, may differ in the last digits.
-        worst = max((abs(x - y) if x == x and y == y else math.inf for p, q in zip(a, b) for x, y in zip(p, q)), default=0)
-        if [len(row) for row in a] != [len(row) for row in b] or not a or not worst < 0.01:
-            sys.exit(f'Pick traces differ ({len(a)} and {len(b)} rows, largest difference {worst:g}). Inspect compiler differences before replaying.')
-        print(f'The same pick with both ({len(a)} rows, largest difference {worst:g}).')
+        try:
+            a, b = (pick_trace.read(res.decode()) for res in results)
+        except ValueError as error:
+            sys.exit(f'A pick trace is damaged, {error}. Do not replay it.')
+        if different := pick_trace.difference(a, b):
+            sys.exit(f'Pick traces differ, {different}. Inspect compiler differences before replaying.')
+        print(f'The same pick with both ({len(a)} samples).')
     else:
         checks = [[s for s in res.splitlines() if s.startswith(b'PASS ')] for res in results]
         if not checks[0] or checks[0] != checks[1] or any(b'ALL PASSED' not in res for res in results):

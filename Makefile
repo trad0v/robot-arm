@@ -91,11 +91,10 @@ check-types: port/zenoh_generic_config.h
 check: $(if $(wildcard simulation/sample.c),check-simulators)    # arm-os-plan.md leaves the simulators out
 .PHONY: check-simulators
 check-simulators: build/sample
-	@echo "== the simulators"; python3 simulation/test_bridge.py && python3 gazebo/replay.py --check
+	@echo "== the simulators"; python3 simulation/test_bridge.py && python3 gazebo/test_replay.py && python3 gazebo/replay.py --check
 	@./$< > build/pick.txt || { echo "the pick in simulation/sample.c does not succeed any more"; exit 1; }
-	@paste -d ' ' build/pick.txt gazebo/pick.txt | awk 'NF != 24 || /nan/ { bad = 1 } \
-	  { for (i = 1; i <= 12; i++) { d = $$i - $$(i + 12); if (d > 0.01 || d < -0.01) bad = 1 } } \
-	  END { print "gazebo/pick.txt is " (bad ? "out of date. If the new motion is right: cp build/pick.txt gazebo/pick.txt" : "up to date"); exit bad }'
+	@python3 gazebo/pick_trace.py build/pick.txt gazebo/pick.txt || { echo "gazebo/pick.txt is out of date. If the new motion is right: cp build/pick.txt gazebo/pick.txt"; exit 1; }
+	@echo "gazebo/pick.txt is up to date"
 check: check-overrun
 .PHONY: check-overrun
 build/f405/boards/stm32f405/overrun.o: boards/stm32f405/board.c
