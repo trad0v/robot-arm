@@ -249,7 +249,7 @@ test/        arm_test.c              the arm logic on a PC, with simulated servo
              speed.c                 instruction counts
              trace.c                 host CSV traces for the architecture diagrams
              rig.py cable.py         emulated board, pluggable cable, ROS 2 router
-             acceptance.py           28 checks through the normal ROS 2 action client
+             acceptance.py           the whole arm through normal ROS 2 clients
 third_party/  fetch.sh changes.patch  Pico-ROS 3519af8 with zenoh-pico 1.9.0 and Micro-CDR, plus our changes
 ros_ws/      src/arm_msgs            the Pick action and companion interface definitions
 tools/       export_plan.py          writes the single-file form of this plan (add new files to its list)
