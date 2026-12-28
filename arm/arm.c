@@ -11,7 +11,7 @@ TOPIC_STORAGE(joint_target); TOPIC_STORAGE(joint_state);
 #define L2     0.18f                                           /* elbow to wrist */
 #define TOOL   0.08f                                           /* wrist to fingertips */
 #ifndef SPEED
-#define SPEED  1.0f                                            /* 1: joints up to 2 rad/s, hand up to 0.3 m/s; 0.25 is a quarter of that */
+#define SPEED  1.0f                                            /* 1: joints up to 2 rad/s, and the hand is sent at up to 0.3 m/s; 0.25 is a quarter of that */
 #endif
 #endif
 _Static_assert(SPEED > 0 && SPEED <= 1, "SPEED is a part of the full speed: above 0, at most 1");
@@ -234,9 +234,13 @@ static vec3_t towards_point(vec3_t from, vec3_t to, float step) {
 }
 
 /* The hand high, close to the base and pointing straight down. If the shoulder goes up first and comes down last, the arm gets
-   there from any pose without touching the table: tried from thousands of poses in which it could lie there, with 55 different arms. */
+   there without touching the table: tried from thousands of poses in which it could lie in front of the base, with 55 different arms. */
 static joints_t ready_pose(const joint_state_t *now) {
     return (joints_t){ .q = { fmaxf(0.1f - YAW_MAX, fminf(YAW_MAX - 0.1f, now->q[0])), 1.4f, -1.7f, 0.3f - HALF_PI }, .grip = now->grip };
+}
+
+static float lowest(const float q[4]) {                        /* the height of the fingertips, or of the wrist if that is lower */
+    return fminf(arm_fk(q).z, BASE_H + L1 * sinf(q[1]) + L2 * sinf(q[1] + q[2]));
 }
 
 static bool high_enough(vec3_t tip, float z) { return tip.z >= z - 0.001f; }
@@ -269,6 +273,7 @@ void pick_task(void) {
     static bool low;                                           /* ... with the shoulder alone, which takes the hand off the table */
     static joint_state_t start;                                /* the pose before that */
     static float beside[4], rest;                              /* ... and the part of its distance from the path's pose that is left */
+    static float bottom;                                       /* the approach never gets lower than this, unless something is wrong */
     static bool opened;                                        /* the fingers have been told to open */
     pick_cmd_t cmd;
     joint_state_t now;
@@ -289,6 +294,7 @@ void pick_task(void) {
         tip = arm_fk(now.q);
         raising = !path_pose(now.q, beside) || !way_up(tip, job.at.z + HOVER);
         low = true;
+        bottom = fminf(lowest(now.q), 0.02f) - 0.003f;
         rest = raising || fabsf(now.q[1] + now.q[2] + now.q[3] + HALF_PI) < 0.002f ? 0.0f : 1.0f;     /* 0: the tool is upright already */
         ready = ready_pose(&now);
         if (raising) tip = arm_fk(ready.q);
@@ -306,6 +312,10 @@ void pick_task(void) {
     }
     if (!opened && !empty_hand(&now)) {                        /* something may get between the fingers even while the arm is being raised */
         stop_at(&now, &st, PICK_FAILED, "gripper not empty or force unavailable");
+        return;
+    }
+    if (st.phase == PICK_APPROACH && lowest(now.q) < bottom) { /* a joint is blocked or much slower than the others, or the hand lay behind the base */
+        stop_at(&now, &st, PICK_FAILED, "arm sinks towards the table");
         return;
     }
     if (!moving && !way_up(tip, job.at.z + HOVER)) {
@@ -341,15 +351,16 @@ void pick_task(void) {
         vec3_t next = goal;
         if (st.phase == PICK_APPROACH && !high_enough(tip, goal.z)) next = (vec3_t){ tip.x, tip.y, goal.z };   /* rise before crossing, not to sweep along the table */
         tip = towards_point(tip, next, speed);
-        if (!arm_ik(tip, grip, &out)) {
+        if (!arm_ik(tip, grip, &out)) {                        /* cannot happen: the path keeps to the workspace */
             stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
             return;
         }
         /* The joints do not all arrive at the same time, so a hand that straightens up can dip by some millimetres. It may have
-           lain on the table: first it goes up as it is, with the fingers as they are. */
+           lain on the table: first it goes up as it is, with the fingers as they are. They open when servo_task has just said that
+           the hand is still empty. While it doubts a sensor, the last force is an old one. */
         if (rest > 0.0f && (high_enough(tip, goal.z) || arm_fk(now.q).z > arm_fk(start.q).z + CLEAR)) rest = fmaxf(0.0f, rest - 0.05f * SPEED);
         for (int i = 0; i < 4; i++) out.q[i] += rest * beside[i];
-        if (rest > 0.0f) out.grip = ready.grip;
+        if (!opened && (rest > 0.0f || !news)) out.grip = ready.grip;
         else opened = true;
     }
 

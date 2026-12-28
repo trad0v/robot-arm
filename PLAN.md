@@ -31,7 +31,7 @@ A prompt to give with it:
 2. Every topic has one writer. Publish with a pointer; the topic copies the message. Never store a pointer you were given.
 3. Tasks never wait. No delays, printing, memory allocation or link access in a task. Anything slow belongs in the background loop.
 4. Only the ROS link allocates memory, and only from its own fixed pool.
-5. New behaviour comes with a test: what the arm does in `test/arm_test.c` (runs in a few seconds), what ROS sees in `test/acceptance.py` (real ROS 2).
+5. New behaviour comes with a test: what the arm does in `test/arm_test.c` (about ten seconds), what ROS sees in `test/acceptance.py` (real ROS 2).
 6. After every change run `make -j4`, `make -j4 -O check` and `make -j4 -O acceptance`.
 7. Do not tidy away the odd-looking lines listed in section 8. Each one is there for a reason that is easy to miss.
 
@@ -183,6 +183,7 @@ float32 progress               # 0..1
 | Nothing there | `ABORTED`, "gripper closed on nothing" |
 | Object lost while lifting | `ABORTED`, "object slipped" |
 | A joint is blocked for 15 s (60 s at a quarter of the speed) | `ABORTED`, "timed out" |
+| At the start of a pick, the arm gets lower instead of higher, for example because a joint is weak or much slower than the others, or because the hand lay behind the base | `ABORTED`, "arm sinks towards the table", after a few millimetres. The next goal would end the same way, so first cut servo power and lift the arm by hand, with the hand in front of the base |
 | Servo power is cut, even for a moment, or a servo does not answer for 20 ms | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
 | An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset |
 | The object is so high (from about 25 cm in the simulator) that the hand cannot get above it from where it is | `ABORTED`, "path leaves the workspace", before the arm moves |
@@ -268,7 +269,7 @@ sudo apt install ros-jazzy-ros-base ros-jazzy-rmw-zenoh-cpp ros-jazzy-ros2action
 ```bash
 make fetch                                  # once: downloads the libraries and applies our changes
 make -j4                                    # five builds, see below
-make -j4 -O check                           # a few seconds, no ROS needed
+make -j4 -O check                           # half a minute, no ROS needed
 source /opt/ros/jazzy/setup.bash
 (cd ros_ws && colcon build)
 source ros_ws/install/setup.bash
@@ -310,11 +311,11 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 ### M2. Real servos
 
-- **Before the first movement:** an emergency stop that cuts servo power in hardware and has a second contact for the processor, and a quarter of the speed (`-DSPEED=0.25f`). The time limit follows by itself: 60 s, and the longest approach then takes about 36 s with the example arm.
+- **Before the first movement:** an emergency stop that cuts servo power in hardware and has a second contact for the processor, and a quarter of the speed (`-DSPEED=0.25f`). The time limit follows by itself: 60 s, and the longest approach then takes about 35 s with the example arm. Keep your distance all the same: the hand is sent at no more than 0.075 m/s, but it can reach 0.2 m/s for a moment, because its joints do not turn equally fast.
 - Write the three functions of section 4 in a file of your own, and link it instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
 - Put joint limits, directions and zero offsets in that file. A limit may keep a joint from going further out, but must let the pose pass in which the arm already is. Otherwise the arm moves when it is switched on. Measure your arm, write its four lengths and `SPEED` into `MY_ARM` in the Makefile, and add `$(MY_ARM)` to the compiler line of your board. `make check-my-arm` then tests it: the test places everything by these lengths. The emulated boards and the simulators keep the example arm, because their tests need it. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; the test checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it. No command runs more than 0.2 rad (`MAX_AHEAD`) ahead of its joint, so a blocked joint does not leap when it comes free.
-- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`, where the shoulder comes down only after the elbow. If no joint is more than 0.1 rad beside the upright pose, the hand goes up by 1 cm as it is and then straightens up. Only after that do the fingers open. `make check-my-arm` tries this from 600 resting poses of your arm, down to fingertips that touch the table. It fails if they would sink, unless they lay higher than the ready pose or the end of the approach.
+- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`, where the shoulder comes down only after the elbow. If no joint is more than 0.1 rad beside the upright pose, the hand goes up by 1 cm as it is and then straightens up. Only after that do the fingers open. `make check-my-arm` tries this from 800 resting poses of your arm, down to fingertips that touch the table. It fails if they would sink, unless they lay higher than the ready pose or the end of the approach. In all of them the hand lies in front of the base, and so it should before the first pick. From behind the base, an arm whose elbow bends far backwards goes down first. Then the pick ends after a few millimetres, and you have to lift the arm by hand.
 - Return `false` from `board_servo_read()` until every servo has answered once, when one has not answered for 10 ms, and while servo power is off. After that, only new answers count. A `false` also makes the last command void: the driver must not repeat it, neither from the buffer of its bus transfers nor to a servo that starts up later.
 - Let the second contact of the emergency stop and a monitor of the servo supply trigger an interrupt that sets a flag. `board_servo_power_lost()` returns the flag and clears it, but it stays set while the power is off. As long as it is set, `board_servo_write()` sends nothing. Give this interrupt the priority of `servo_task` (2), so that it cannot come between two steps of these functions. That is how the controller learns that its last command is void, even if somebody has only tapped the button and capacitors have carried the servos over it.
 - The servos have to forget that command, too. Stop the pulses of PWM servos in this interrupt, because the timer goes on repeating the last one. But let a pulse that has begun finish: a shorter one is another angle. Switch off the torque of bus servos that keep their target. If a servo says that it has restarted or has let go by itself, treat that like a loss of power.
@@ -325,7 +326,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 ### M3. Real picks
 
-- Fill `grip_force` from the gripper's motor current, its load reading or a sensor. Without it the arm cannot tell a grip from an empty hand.
+- Fill `grip_force` from the gripper's motor current, its load reading or a sensor. Without it the arm cannot tell a grip from an empty hand. A motor also draws a lot of current when it starts to turn. Leave that out, or the arm takes it for a grip and lifts before the fingers have closed.
 - Add your objects to `presets[]` under names of their own, with their opening and force. The tests and the simulators need the three that are there. Then raise `SPEED` step by step, up to 1.
 - After a reset, the hand stays closed only if it feels a load before the arm starts. A motor current is zero until the gripper gets a command, so with that a reset drops the part. After a power cut, return NaN until the current is right again. Otherwise a goal that comes first opens the loaded hand.
 
@@ -426,7 +427,7 @@ Use the default until the owner of the arm answers.
 | How does the gripper feel an object: motor current, sensor, nothing? | A force value arrives with the joint state. The CAD shows a piezo film, which feels a touch but not a lasting grip |
 | How heavy is the heaviest object, and how far out? | Not decided. By the shapes and densities in the CAD, holding 100 g at 240 mm takes about 7.7 kg·cm at the shoulder, 5 of them for the arm itself. That is about 70 % of the most an MG996R can do at 6 V, and more at 4.8 V, for as long as the arm holds the object. Allow for about three times the holding torque, or add a spring |
 | Is the hand in line with the arm? | The controller takes that for granted. In the CAD the hand sits 5.4 mm beside the plane of the arm and 16 mm nearer to the base, so it would miss every point by about 17 mm. Change the CAD, or give `arm_ik()` and `arm_fk()` both offsets |
-| How wide may the base be? | The controller only keeps the fingertips 80 mm away from the yaw axis (`R_MIN` in `arm/arm.c`). The CAD shows a box of 160 × 160 mm, 150 mm high, and the hand can hit it. Print a narrower one. Or put the hand in line (see above) and raise `R_MIN` to about 140 mm: the gripper servo hangs 20 mm nearer to the base than the fingertips, so the corners need 133 mm |
+| How wide may the base be? | The controller only keeps the fingertips 80 mm away from the yaw axis (`R_MIN` in `arm/arm.c`), and not even that while it raises the arm before a pick. The CAD shows a box of 160 × 160 mm, 150 mm high, and the hand can hit it. Print a narrower one. Or put the hand in line (see above) and raise `R_MIN` to about 140 mm: the gripper servo hangs 20 mm nearer to the base than the fingertips, so the corners need 133 mm |
 | Which board? | An STM32H5 Nucleo board |
 | Serial cable or Ethernet to the PC? | Serial at 921600 baud |
 | Who converts camera positions to the arm's base frame? | The planned Linux companion |

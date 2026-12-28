@@ -147,7 +147,7 @@ function runtime(){
 const incidents=[
  ['Goal refused','Unknown preset, occupied hand or bad point','Reject before motion','Keep the previous goal record.','Rejected'],
  ['Cancel received','The server accepts a matching cancel','Hold measured joints','Preserve the grip command under load.','Canceled'],
- ['Motion fault','Timeout, slip, force¹ or joints unknown','Replace the target','Hold the next measured pose that can be trusted.','Aborted'],
+ ['Motion fault','Timeout, slip, sinking, force¹ or joints unknown','Replace the target','Hold the next measured pose that can be trusted.','Aborted'],
  ['Cable unplugged','The job was already accepted','Continue locally','Query the same UUID after reconnecting.','Recover'],
  ['Board restarted','The previous UUID is lost','Reconcile the grip','Confirm the physical state before retrying.','Unknown']
 ];
@@ -159,7 +159,7 @@ function recovery(){
  A('M449 '+(y+38)+'h45',c)+T(520,y+30,n,20,navy,700)+T(520,y+56,r,15.5,steel)+tag(980,y+24,o.toUpperCase(),i===incident?white:bg,c,140);
  });
  return frame(3,'A canceled job, a failed motion and a lost connection need different responses.',
- '¹ Invalid force is checked during grip and lift. The bridge remembers only the latest accepted UUID.',s)
+ '¹ Force is checked until the fingers open, and during grip and lift. The bridge remembers only the latest accepted UUID.',s)
 }
 function review(){
  let s=R(44,181,706,473,white,line)+M(67,214,'AFTER THE JAM CLEARS   /   VERTICAL TRAVEL',teal,15)+T(67,248,'Same descent fault, two controller builds',23,navy,700);
