@@ -183,6 +183,16 @@ export RMW_IMPLEMENTATION=rmw_zenoh_cpp ROS_DOMAIN_ID=0     # the arm is always 
 ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, position: {x: 0.25, y: 0.05, z: 0.02}}'
 ```
 
+**After a disturbance on the cable.** The arm sends its status when the state of a goal changes, and each time the link comes up. Only programs that are subscribed at that moment get it, so subscribe before you send a goal. A damaged message from the PC is lost, and neither side says so. Repeat a cancel request until it is answered. A damaged message from the arm makes the router close the link ("CRC does not match" in its log), and the arm is away for about 3 s.
+
+**If a goal is not answered**, the arm may be carrying it out, or may have done so already. Silence proves nothing, however long it lasts: the answer and the status can be lost as well as the goal. A new ID in the status topic proves nothing either, unless it is exactly yours, because other programs send goals too. So send neither this goal again nor any other one before the arm has told you what became of it:
+
+1. Choose the ID of each goal yourself, and keep it. In Python, use `send_goal_async(goal, goal_uuid=...)`. In C++, `rclcpp_action::Client` makes up an ID and tells you only with the answer, so send the goal with a plain service client for `arm_msgs::action::Pick::Impl::SendGoalService` on `/arm/pick/_action/send_goal`. You get no goal handle this way. To stop the arm, call `async_cancel_all_goals()` of an action client.
+2. Ask for the result of exactly this ID with a plain service client for `GetResultService` on `/arm/pick/_action/get_result`, and repeat the request once a second until it is answered. While the pick is running, the answer waits for its end. The arm keeps only the newest request, so it may answer another program instead of you.
+3. A result tells you how your goal ended. "unknown goal" tells you only that the last goal of the arm is another one, or that it has had none since it started. If nobody, you included, has sent another goal since yours, and the arm was neither switched off nor reset, yours was lost or refused, and you can send it again. Use the same ID: if the first message arrives after all, the arm refuses the second. A reset takes the arm out of ROS for only about 0.3 s. To notice every one, check `server_is_ready()` ten times a second, from before you send the goal. If you are not sure of all that, look where the arm and the object are first. Then send a new goal with a new ID, because `rclpy` raises an error when one ID is accepted twice.
+
+**Asking for a result again, from C++.** `rclcpp_action` sends only one result request for each goal handle, so a second `async_get_result()` waits for the lost answer for ever. Use the plain service client of step 2. `rclpy` sends a new request each time.
+
 **Wire format, for work on `ros/`**
 
 - An action is three services and two topics: `_action/send_goal`, `_action/cancel_goal`, `_action/get_result`, `_action/feedback`, `_action/status`. All five must exist, or ROS clients wait for ever.
@@ -250,7 +260,7 @@ make -j4 -O check                           # a few seconds, no ROS needed
 source /opt/ros/jazzy/setup.bash
 (cd ros_ws && colcon build)
 source ros_ws/install/setup.bash
-make -j4 -O acceptance                      # half a minute, against real ROS 2 (if python3 is not 3.12, add ROS_PYTHON=/usr/bin/python3.12)
+make -j4 -O acceptance                      # about a minute, against real ROS 2 (if python3 is not 3.12, add ROS_PYTHON=/usr/bin/python3.12)
 python3 test/rig.py m3                      # an emulated arm to play with; it prints the commands to type
 ```
 
@@ -282,7 +292,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 - Check that the interrupt lines in `app/main.c` (20 and 21) are not used by anything else on your chip.
 - Give `pick_task` two things that the simulated servos never asked for, while nothing can break. A ramp: today the hand goes from rest to full speed in one 10 ms step, which is about 3 g. And an early end when the hand meets something on the way down: today it presses on until the time limit ends the pick.
 - Add a watchdog that only `servo_task` feeds, so a hung control loop resets the chip.
-- Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset.
+- Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset. Keep `test/cable.py` in between and let it open that port instead of the board's socket, because a person cannot damage a chosen message.
 
 **Done when** a pin toggled in `servo_task` shows 1 ms on an oscilloscope while ROS commands arrive, the watchdog resets the chip when you let `servo_task` hang, and also `pick_task` (`servo_task` must not feed it if `pick_task` has not run for 50 ms), all acceptance checks pass over the real cable, and the arm is visible in ROS again after each of 20 cable pulls and 20 resets.
 
@@ -344,6 +354,7 @@ Almost all of these cost a failure during development. The code already handles 
 | The arm vanishes from ROS when nothing is happening | Pico-ROS's own loop sends a sign of life only when a message arrives | Own loop, `service_link()` |
 | A pulled cable goes unnoticed for a minute | The router's default lease is 60 s | Start the router with `lease=2000` |
 | Crash after reconnecting | The memory pool is emptied for each new connection, so old Zenoh handles point into nowhere | `pick_action_start()` clears and declares everything again |
+| The arm stays away after the cable is put back, or it is visible but deaf (found with a cable that damages or loses one message) | A disturbed handshake ends when `zp_clock_elapsed_ms_since()` gives 0. Ours gave 49 days once the limit had passed. zenoh-pico also took any message for the router's last answer | It gives 0 for a moment that has passed, as in zenoh-pico's own ports, and `changes.patch` makes the handshake fail, so the arm tries again. One case is left: if a whole message of the arm is lost in the 25 ms after the handshake, the router never learns of one service, and neither side notices. Pull the cable for more than 3 s then |
 | Fault with CFSR 00080000 | A float was used before the floating-point unit was on | `Reset_Handler` switches it on first |
 | Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only the board files for the emulator use it: `mps2`, and `stm32f405` with `EMULATED` |
 | `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |

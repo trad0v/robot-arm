@@ -80,9 +80,10 @@ build/library:
 	@mkdir -p build; [ -e $@ ] || cp $(P)/.patched $@
 
 # no-sanitize=shift: zenoh-pico's own serial.c, used here as the reference, shifts a byte into the sign bit
-build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) port/zenoh_generic_config.h Makefile
+build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) port/zenoh_generic_config.h Makefile \
+                  $(patsubst %,build/pc/%.o,ros/pick_action arm/arm test/sim $(filter-out %/codec/serial,$(LIBS)))
 	@mkdir -p build
-	@$(CC_pc) -fno-sanitize=shift -w $(DEF) $(INC) $< $(addprefix $(Z)/src/,protocol/codec/serial.c utils/encoding.c utils/checksum.c utils/pointers.c) -o $@
+	@$(CC_pc) -fno-sanitize=shift -w $(DEF) $(INC) $< $(Z)/src/protocol/codec/serial.c $(filter %.o,$^) -lm -o $@
 
 build/arm_test: test/arm_test.c test/sim.c arm/arm.c arm/arm.h core/rt.h Makefile
 	@mkdir -p build
@@ -101,7 +102,7 @@ check-arm: build/arm_test
 check-action: build/pc/action_test.elf
 	@echo "== the action server"; ./$<
 check-frames: build/frame_test
-	@echo "== serial framing"; ./$<
+	@echo "== serial framing"; timeout 60 ./$<
 check-topics: build/m3/stress.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/stress.txt 2>&1; echo "== topics under stress"; cat build/stress.txt; grep -q '^PASSED' build/stress.txt
 check: check-library
