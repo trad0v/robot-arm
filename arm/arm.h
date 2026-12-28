@@ -36,9 +36,10 @@ void pick_task(void);                                         /* 100 Hz */
    it has no power. Replies count for up to 10 ms. Never fill in an older one or the commanded value, because the arm may
    have sagged or been pushed. Ask each servo at least 200 times per second, and do not filter its angles: PLAN.md
    says why.
-   grip_force: newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise: with
-   any other value the arm refuses goals, and above 0 it closes the hand after a reset. NaN while it is unknown. The arm does
-   not start before the force has been valid for 20 ms. Without a sensor, return 0.
+   grip_force: newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise, also
+   while the arm moves: with any other value the arm refuses goals and ends a pick until the fingers open, and above 0 it closes
+   the hand after a reset. NaN while it is unknown. The arm does not start before the force has been valid for 20 ms. Without a
+   sensor, return 0.
    write: not called after a false. A servo that gets its power back must wait for the next write, not go back to the last one.
    power_lost: true if the servos have been without power since the last call, however briefly. The driver has to remember it,
    for example with an interrupt on a second contact of the emergency stop: a short cut fits between two replies, and a missing

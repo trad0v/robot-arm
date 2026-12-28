@@ -163,6 +163,7 @@ void servo_task(void) {
 
 /* ---- pick task: the sequence the central computer does not need to know about ---- */
 #define HOVER   0.08f                                          /* approach and lift height, metres */
+#define CLEAR   0.01f                                          /* the hand rises by this much before it straightens up, metres */
 #define RAISE_STEP (10.0f * JOINT_STEP)                        /* per 10 ms step: as fast as servo_task goes */
 
 /* Simulator opening (m) and lift threshold (N). This is not force regulation. */
@@ -235,11 +236,15 @@ static bool way_up(vec3_t tip, float z) {                      /* can the hand g
     return high_enough(tip, z) || arm_ik((vec3_t){ tip.x, tip.y, z }, 0.0f, &unused);
 }
 
-/* Is this the pose in which a path would pass here? Not if the tool is tilted, for example, or the elbow hangs down. */
-static bool path_pose(const float q[4]) {
+/* Is this about the pose in which a path would pass here? Not if the tool is tilted, for example, or the elbow hangs down.
+   beside: how far each joint is from there. */
+static bool path_pose(const float q[4], float beside[4]) {
     joints_t same;
     if (!arm_ik(arm_fk(q), 0.0f, &same)) return false;
-    for (int i = 0; i < 4; i++) if (fabsf(same.q[i] - q[i]) > 0.1f) return false;
+    for (int i = 0; i < 4; i++) {
+        beside[i] = q[i] - same.q[i];
+        if (fabsf(beside[i]) > 0.1f) return false;
+    }
     return true;
 }
 
@@ -252,7 +257,9 @@ void pick_task(void) {
     static uint32_t since;                                     /* steps in this phase */
     static joints_t ready;
     static bool raising;                                       /* on the way to the ready pose, before the path begins */
-    static float lying;                                        /* the angle of the shoulder before that */
+    static joint_state_t start;                                /* the pose before that */
+    static float beside[4], rest;                              /* ... and the part of its distance from the path's pose that is left */
+    static bool opened;                                        /* the fingers have been told to open */
     static uint32_t told;                                      /* how often servo_task had told the joints at the last run */
     pick_cmd_t cmd;
     joint_state_t now;
@@ -264,25 +271,17 @@ void pick_task(void) {
 
     if (news && pick_cmd_read(&cmd) && cmd.id != job.id) {     /* new job. Its path begins where the arm is */
         job = cmd;
-        moving = false;
+        moving = opened = false;
         st = (pick_status_t){ .id = job.id, .phase = PICK_APPROACH, .why = "" };
-        /* Recheck after admission, before opening the fingers. */
-        if (!empty_hand(&now)) {
-            stop_at(&now, &st, PICK_FAILED, joints_known(&now) ? "gripper not empty or force unavailable" : "joint feedback lost");
-            return;
-        }
         since = 0;
         /* Turning a tilted tool on the spot could push the fingertips into the table, and from far out there is no way up.
            In both cases raise the arm first. */
+        start = now;
         tip = arm_fk(now.q);
-        raising = !path_pose(now.q) || !way_up(tip, job.at.z + HOVER);
+        raising = !path_pose(now.q, beside) || !way_up(tip, job.at.z + HOVER);
+        rest = raising || fabsf(now.q[1] + now.q[2] + now.q[3] + HALF_PI) < 0.002f ? 0.0f : 1.0f;     /* 0: the tool is upright already */
         ready = ready_pose(&now);
-        lying = now.q[1];
         if (raising) tip = arm_fk(ready.q);
-        if (!way_up(tip, job.at.z + HOVER)) {
-            stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
-            return;
-        }
     }
     if (st.phase == PICK_IDLE || st.phase >= PICK_DONE) return;
 
@@ -293,6 +292,14 @@ void pick_task(void) {
     }
     if (!joints_known(&now)) {                                 /* give up for good, so that restoring servo power never resumes a motion */
         stop_at(&now, &st, PICK_FAILED, "joint feedback lost");
+        return;
+    }
+    if (!opened && !empty_hand(&now)) {                        /* something may get between the fingers even while the arm is being raised */
+        stop_at(&now, &st, PICK_FAILED, "gripper not empty or force unavailable");
+        return;
+    }
+    if (!moving && !way_up(tip, job.at.z + HOVER)) {
+        stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
         return;
     }
 
@@ -307,7 +314,7 @@ void pick_task(void) {
     if (raising) {
         const float *from = moving ? prior.pose.q : now.q;
         /* The shoulder first. It takes the hand off the table; the others could push it in if they were faster. */
-        bool low = now.q[1] < fminf(lying + 0.2f, ready.q[1] - 0.1f);
+        bool low = now.q[1] < fminf(start.q[1] + 0.2f, ready.q[1] - 0.1f);
         for (int i = 0; i < 4; i++) out.q[i] = towards(from[i], ready.q[i], low && i != 1 ? 0.0f : RAISE_STEP);
         float way = distance(arm_fk(from), arm_fk(out.q)), part = way > speed ? speed / way : 1.0f;
         raising = false;
@@ -324,6 +331,12 @@ void pick_task(void) {
             stop_at(&now, &st, PICK_FAILED, "path leaves the workspace");
             return;
         }
+        /* The joints do not all arrive at the same time, so a hand that straightens up can dip by some millimetres. It may have
+           lain on the table: first it goes up as it is, with the fingers as they are. */
+        if (rest > 0.0f && (high_enough(tip, goal.z) || arm_fk(now.q).z > arm_fk(start.q).z + CLEAR)) rest = fmaxf(0.0f, rest - 0.05f * SPEED);
+        for (int i = 0; i < 4; i++) out.q[i] += rest * beside[i];
+        if (rest > 0.0f) out.grip = ready.grip;
+        else opened = true;
     }
 
     if (st.phase >= PICK_GRIP && !(now.grip_force >= 0.0f && isfinite(now.grip_force))) {
@@ -331,7 +344,7 @@ void pick_task(void) {
         return;
     }
     pick_phase_t before = st.phase;
-    bool there = !raising && distance(arm_fk(now.q), goal) < 0.003f;
+    bool there = !raising && rest == 0.0f && distance(arm_fk(now.q), goal) < 0.003f;
     switch (st.phase) {
     case PICK_APPROACH: if (there && now.grip > job.open_width - 0.002f) st.phase = PICK_DESCEND; break;
     case PICK_DESCEND:  if (there) st.phase = PICK_GRIP; break;

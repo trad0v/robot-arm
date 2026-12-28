@@ -76,7 +76,7 @@ flowchart LR
 
 | Central computer decides | Arm decides |
 |---|---|
-| Which object, and in what order | How to pick: raise the arm if it lies stretched out or tilted, open, rise, cross, descend, grip, check, lift |
+| Which object, and in what order | How to pick: raise the arm if it lies stretched out or tilted, rise, open, cross, descend, grip, check, lift |
 | Where it is, in the arm's base frame (camera to arm transform) | Joint angles, path and speed |
 | Whether to try again, or do something else | Opening and lift threshold from an explicit preset |
 | Obstacles: the arm knows of none | When a pick has failed: empty grip, lost object, blocked joint |
@@ -138,7 +138,7 @@ void board_servo_write(const joints_t *cmd); /* tracking is rate limited, HOLD r
 
 The driver remembers a loss of servo power until `board_servo_power_lost()` has told it, and sends no command in between. A missing reply does not tell that, and a short cut fits between two replies.
 
-`grip_force` is in newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise: with any other value the arm refuses goals, and above 0 it closes the hand after a reset. NaN means unknown, and the arm does not start before the force has been valid for 20 ms. Without a sensor, return 0.
+`grip_force` is in newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise, also while the arm moves: with any other value the arm refuses goals and ends a pick until the fingers open, and above 0 it closes the hand after a reset. NaN means unknown, and the arm does not start before the force has been valid for 20 ms. Without a sensor, return 0.
 
 `servo_task` does not trust every answer:
 
@@ -177,6 +177,7 @@ float32 progress               # 0..1
 |---|---|
 | Busy, joints unknown, missing or loaded hand sample, unknown preset, z below zero, nonfinite or unreachable point | Goal rejected at once |
 | Picked | `SUCCEEDED`, "holding object" |
+| Something gets into the hand before the fingers open, or the grip force is unknown then | `ABORTED`, "gripper not empty or force unavailable". The arm stops, and the hand does not open |
 | Invalid grip force during grip or lift | `ABORTED`, "invalid grip force" |
 | Nothing there | `ABORTED`, "gripper closed on nothing" |
 | Object lost while lifting | `ABORTED`, "object slipped" |
@@ -312,7 +313,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 - Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
 - Put joint limits, directions and zero offsets in that file. Measure your arm, write its four lengths and `SPEED` into `MY_ARM` in the Makefile, and add `$(MY_ARM)` to the compiler line of your board. `make check-my-arm` then tests it: the test places everything by these lengths. The emulated boards and the simulators keep the example arm, because their tests need it. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; the test checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it. No command runs more than 0.2 rad (`MAX_AHEAD`) ahead of its joint, so a blocked joint does not leap when it comes free.
-- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`. `make check-my-arm` tries that from 300 resting poses of your arm, and fails if the fingertips would touch the table.
+- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`. If no joint is more than 0.1 rad beside the upright pose, the hand goes up by 1 cm as it is and then straightens up. Only after that do the fingers open. `make check-my-arm` tries this from 600 resting poses of your arm, down to fingertips that touch the table, and fails if they would go any lower.
 - Return `false` from `board_servo_read()` until every servo has answered once, when one stops answering, and while servo power is off.
 - Let the second contact of the emergency stop and a monitor of the servo supply trigger an interrupt that sets a flag. `board_servo_power_lost()` returns the flag and clears it, but it stays set while the power is off. As long as it is set, `board_servo_write()` sends nothing. That is how the controller learns that its last command is void, even if somebody has only tapped the button and capacitors have carried the servos over it. The servos have to forget that command, too: stop the pulses of PWM servos in this interrupt, because the timer goes on repeating the last one, and switch off the torque of bus servos that keep their target.
 - Ask each servo at least 200 times per second. Below 100, a joint that somebody pushes may look like one with a failed encoder. Do not filter the angles: a filter hides the leap that gives a wrong one away. If the servos have a speed limit of their own, set it to 5 rad/s. `servo_task` relies on no joint being faster, and then no fault can make the arm hit harder.
