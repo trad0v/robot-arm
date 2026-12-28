@@ -6,8 +6,8 @@
 typedef struct { float x, y, z; } vec3_t;                     /* metres, arm base frame */
 typedef struct { float q[4]; float grip; } joints_t;          /* yaw, shoulder, elbow, wrist [rad]; opening [m] */
 typedef struct { float q[4]; float grip; float grip_force; } joint_state_t;
-/* TRACK is rate limited. HOLD replaces the old trajectory with a measured stop pose. Closed or closing fingers keep their
-   command, opening ones stop. */
+/* TRACK is rate limited. HOLD stops the arm where it is, and has no pose: servo_task takes its own next good sample, because the
+   one that the sender knows may be old. Closed or closing fingers keep their command, opening ones stop. */
 typedef enum { TARGET_TRACK, TARGET_HOLD } target_mode_t;
 typedef struct { joints_t pose; target_mode_t mode; } joint_target_t;
 
@@ -39,7 +39,12 @@ void pick_task(void);                                         /* 100 Hz */
    grip_force: newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise: with
    any other value the arm refuses goals, and above 0 it closes the hand after a reset. NaN while it is unknown. The arm does
    not start before the force has been valid for 20 ms. Without a sensor, return 0.
-   write: not called after a false. A servo that gets its power back must wait for the next write, not go back to the last one. */
+   write: not called after a false. A servo that gets its power back must wait for the next write, not go back to the last one.
+   power_lost: true if the servos have been without power since the last call, however briefly. The driver has to remember it,
+   for example with an interrupt on a second contact of the emergency stop: a short cut fits between two replies, and a missing
+   reply says nothing about the power. Until the driver has told it, it drops all commands. The pick ends, and the arm stands
+   still until a new goal comes. */
 void board_servo_write(const joints_t *cmd);
 bool board_servo_read(joint_state_t *now);
+bool board_servo_power_lost(void);
 #endif

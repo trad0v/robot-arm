@@ -55,7 +55,7 @@ flowchart TD
 <details>
 <summary>Try the coordinate action in simulation</summary>
 
-With the [test rig running](PLAN.md#5-what-ros-2-sees), send the fixture point in metres relative to `arm_base`.
+With the [test rig running](PLAN.md#6-files-build-and-tests), send the fixture point in metres relative to `arm_base`.
 
 ```bash
 ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick \
@@ -74,11 +74,11 @@ The preset must be `bolt`, `cup` or `generic`. Only the companion will resolve n
 |---|---|
 | A second pick could drop a held part | Check for an unloaded hand at admission and again before opening. Reject missing or invalid force samples. |
 | A point below the simulated table could pass inverse kinematics | Refuse negative Z. Swept-volume collision checking is still needed. |
-| One missing joint sample became the command, and servo power came back to an old one | Send nothing while a joint is unknown and end the pick. Start again from the measured pose. The hardware driver must say when servo power is off. |
+| One missing joint sample became the command, and servo power came back to an old one | Send nothing while a joint is unknown and end the pick. Start again from the measured pose. The hardware driver must remember every loss of servo power, however short. |
 | A failed encoder could send the arm to a wrong pose | Do not use an angle that the joint cannot have, and stand still. If that lasts, refuse goals until a reset. |
 | Turning a tilted tool upright on the spot could drive it into the table | Raise the arm to a fixed ready pose first: the shoulder, then all joints together. Do the same when the hand is too far out to rise from where it is. |
 | A straight path between two reachable points often ran through the base | Change radius, yaw and height in proportion. The hand then swings around the base at crossing height, so keep that arc clear. |
-| A timeout left an active drive target | On cancellation or fault, publish measured joint angles. A closed hand keeps its command. |
+| A timeout left an active drive target | On cancellation or fault, hold the next measured pose that can be trusted. A closed hand keeps its command. |
 | Cable loss can leave the client unsure of the outcome | The controller continues locally. Query the same UUID after reconnecting. Only the latest accepted goal survives. A reset loses it. Reconcile the grip before retrying. |
 | Simulator and CAD geometry differ | The simulator uses 200/180 mm links. CAD uses 135/130 mm and adds wrist roll. Calibrate the model and constrain roll for four-axis operation. |
 | The simulated force keeps rising after lift begins | The preset selects a threshold. Hardware still requires grip regulation, calibrated load sensing, limits and an independent stop. |
@@ -113,7 +113,7 @@ Paths are relative to the repository root. Each row lists the files directly in 
 | [boards/](boards/) | Board interface, startup and common linker sections | [board.h](boards/board.h), [sections.ld](boards/sections.ld), [semihosting.h](boards/semihosting.h), [startup.h](boards/startup.h) |
 | [boards/mps2/](boards/mps2/) | QEMU targets and memory budgets | [board.c](boards/mps2/board.c), [f103c8.ld](boards/mps2/f103c8.ld), [f103cb.ld](boards/mps2/f103cb.ld), [h503.ld](boards/mps2/h503.ld) |
 | [boards/pc/](boards/pc/) | Linux host port | [board.c](boards/pc/board.c) |
-| [boards/stm32f405/](boards/stm32f405/) | F405 board support and memory map | [board.c](boards/stm32f405/board.c), [f405.ld](boards/stm32f405/f405.ld) |
+| [boards/stm32f405/](boards/stm32f405/) | F405 board support and memory map | [board.c](boards/stm32f405/board.c), [f405.ld](boards/stm32f405/f405.ld), [overrun.c](boards/stm32f405/overrun.c) |
 | [port/](port/) | Zenoh clock, memory pool, serial framing and configuration | [make_config.py](port/make_config.py), [port.c](port/port.c), [port.h](port/port.h), [zenoh_generic_platform.h](port/zenoh_generic_platform.h) |
 | [ros/](ros/) | Embedded ROS 2 action server and serialization | [pick_action.c](ros/pick_action.c), [pick_action.h](ros/pick_action.h) |
 | [ros_ws/src/arm_msgs/](ros_ws/src/arm_msgs/) | ROS 2 package metadata and interface generation | [CMakeLists.txt](ros_ws/src/arm_msgs/CMakeLists.txt), [package.xml](ros_ws/src/arm_msgs/package.xml) |
@@ -128,8 +128,8 @@ Paths are relative to the repository root. Each row lists the files directly in 
 | [third_party/](third_party/) | Dependency retrieval, patches and Bazel integration | [BUILD.bazel](third_party/BUILD.bazel), [changes.patch](third_party/changes.patch), [fetch.sh](third_party/fetch.sh), [pico_ros.BUILD](third_party/pico_ros.BUILD) |
 | [platforms/](platforms/) | Bazel CPU targets and toolchains | [BUILD.bazel](platforms/BUILD.bazel) |
 | [tools/](tools/) | Export baseline plan with embedded sources | [export_plan.py](tools/export_plan.py) |
-| [Root](./) | Project overview, design baseline, contributor instructions and builds | [.bazelrc](.bazelrc), [.bazelversion](.bazelversion), [.gitignore](.gitignore), [AGENTS.md](AGENTS.md), [BUILD.bazel](BUILD.bazel), [MODULE.bazel](MODULE.bazel), [Makefile](Makefile), [PLAN.md](PLAN.md), [README.md](README.md), [architecture.md](architecture.md) |
+| [Root](./) | Project overview, design baseline, contributor instructions and builds | [.bazelrc](.bazelrc), [.bazelversion](.bazelversion), [.gitattributes](.gitattributes), [.gitignore](.gitignore), [AGENTS.md](AGENTS.md), [BUILD.bazel](BUILD.bazel), [MODULE.bazel](MODULE.bazel), [Makefile](Makefile), [PLAN.md](PLAN.md), [README.md](README.md), [architecture.md](architecture.md) |
 
-Local outputs include `build/`, `bazel-*`, `ros_ws/{build,install,log}/`, the fetched `third_party/pico-ros/` checkout and generated `port/zenoh_generic_config.h`. The exporter uses an explicit file list. It packages the firmware baseline, so retain the repository for the CAD and companion design.
+Local outputs include `build/`, `bazel-*`, `ros_ws/{build,install,log}/`, the fetched `third_party/pico-ros/` checkout and generated `port/zenoh_generic_config.h`. The exporter uses an explicit file list. It packages the firmware, its tests and `docs/design.md`, so retain the repository for the CAD, the simulators and the electronics.
 
 </details>
