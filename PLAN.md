@@ -46,7 +46,7 @@ A prompt to give with it:
 | Type of the pick command | A ROS 2 action | A pick takes seconds, can fail, reports progress, and must be cancellable. A topic gives no answer, and a service has no progress and no cancel. |
 | Where the picking logic runs | On the arm | Only about one command per second crosses the link, so its delay hardly matters, and the arm can finish a pick with the cable unplugged. |
 | If the link drops in mid-pick | The arm finishes the pick | Decided by the arm's owner. The arm has everything it needs for the pick, and ROS can fetch the result once the link is back. |
-| Chip | STM32H5 or F4 for the arm | An F103 runs it too, even the small F103C8 (64 KB flash, 20 KB RAM), but with only 2 KB of RAM and less than 4 KB of flash to spare. That is too tight to grow. |
+| Chip | STM32H5 or F4 for the arm | An F103 runs it too, even the small F103C8 (64 KB flash, 20 KB RAM), but with only 2 KB of RAM and 3 KB of flash to spare. That is too tight to grow. |
 | Name | Not "pico-ros" | Pico-ROS is an existing library, and this project uses it. |
 
 ## 3. Architecture
@@ -386,13 +386,13 @@ Almost all of these cost a failure during development. The code already handles 
 
 ## 9. Measured numbers
 
-Historical emulation results from before the control changes. Remeasure timing, memory and the expanded joint target on each target. The emulator counts instructions rather than cycles.
+Emulation results. The flash size and the fixed RAM are those of the current controller, everything else is from before the control changes. Remeasure timing, memory and the expanded joint target on each target. The emulator counts instructions rather than cycles.
 
 | What | Result |
 |---|---|
 | OS core (`core/rt.c`, Cortex-M3) | 300 bytes flash, 12 bytes RAM |
-| Whole firmware, with simulator and log text | 60 KB flash on M3 with link-time optimisation, 69 to 70 KB on the others without |
-| RAM on an F103 | about 18,500 of 20,480 bytes: 15,388 fixed (11,264 of them the ROS memory pool) and up to 3,100 of stack |
+| Whole firmware, with simulator and log text | 62 KB flash on M3 with link-time optimisation, 71 to 72 KB on the others without |
+| RAM on an F103 | about 18,600 of 20,480 bytes: 15,500 fixed (11,264 of them the ROS memory pool) and up to 3,100 of stack |
 | ROS memory pool in use | up to 10,504 bytes in normal work, 11,880 when flooded with the longest messages |
 | Publish / read a 20-byte topic | 17 / 23 instructions on M3, 17 / 13 on M4F |
 | Joint angles for a position (`arm_ik`) | 7,375 instructions on M3, 535 on M4F |
