@@ -37,7 +37,7 @@ APP := arm/arm ros/pick_action port/port app/main test/sim
 LIBS := $(P)/src/picoros $(Z)/src/system/common/platform $(patsubst %.c,%,$(shell find $(U)/src -name '*.c' 2>/dev/null) \
         $(filter-out $(Z)/src/system/% %/serial_protocol.c,$(shell find $(Z)/src -name '*.c' 2>/dev/null)))
 
-all: $(VARIANTS:%=build/%/arm.elf) build/m3/stress.elf build/m3/speed.elf build/m4f/speed.elf build/frame_test build/arm_test
+all: $(VARIANTS:%=build/%/arm.elf) build/m3/stress.elf build/m3/speed.elf build/m4f/speed.elf build/frame_test build/arm_test build/pc/action_test.elf
 	@arm-none-eabi-size $(CHIPS:%=build/%/arm.elf)
 
 comma := ,
@@ -59,6 +59,9 @@ build/$(1)/%.elf: $(LD_$(1)) $(if $(LD_$(1)),boards/sections.ld)
 	  -Wl$(comma)--gc-sections$(comma)--no-warn-rwx-segments$(comma)-Map=$$@.map) -lm -o $$@
 endef
 $(foreach v,$(VARIANTS),$(eval $(call variant,$(v))))
+# the action server alone: the test includes ros/pick_action.c and stands in for the board and for sending
+build/pc/test/action_test.o: ros/pick_action.c
+build/pc/action_test.elf: $(patsubst %,build/pc/%.o,test/action_test arm/arm port/port test/sim $(LIBS))
 
 port/zenoh_generic_config.h: port/make_config.py | build/library
 	python3 port/make_config.py $(Z)
@@ -92,9 +95,11 @@ build/sample: simulation/sample.c test/sim.c arm/arm.c arm/arm.h core/rt.h Makef
 # ---- tests without ROS ----
 # -icount shift=0 makes one instruction last one nanosecond, so results repeat exactly
 QEMU := timeout 60 qemu-system-arm -nographic -monitor none -serial null -icount shift=0 -semihosting-config enable=on,target=native
-check: check-arm check-frames check-topics check-types check-speed-m3 check-speed-m4f
+check: check-arm check-action check-frames check-topics check-types check-speed-m3 check-speed-m4f
 check-arm: build/arm_test
 	@echo "== the arm's know-how"; ./$<
+check-action: build/pc/action_test.elf
+	@echo "== the action server"; ./$<
 check-frames: build/frame_test
 	@echo "== serial framing"; ./$<
 check-topics: build/m3/stress.elf

@@ -162,6 +162,7 @@ float32 progress               # 0..1
 | Cancel | `CANCELED`. The controller requests the measured pose and keeps the last gripper command under load |
 | Cable out in mid-pick | The arm disappears from ROS after 2 s. Once it is visible again, ask for the result again and you get it. A request sent while the arm is away is never answered |
 | Arm reset in mid-pick | The result comes back as "unknown goal" |
+| The last goal again, with the same ID | Goal rejected, although the arm is carrying it out or has ended it already. Ask for the result of this ID |
 
 **Start the router** on the PC with the serial port and a short lease. The lease makes both sides notice a dead cable within seconds; the ROS default is a minute.
 
@@ -188,6 +189,9 @@ ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, 
 - Each has the Zenoh key `<domain>/<name>/<type>_/RIHS01_<hash>`, for example `0/arm/pick/_action/send_goal/arm_msgs::action::dds_::Pick_SendGoal_/RIHS01_9452…`. Pico-ROS adds the trailing `_` and `RIHS01_`. It puts the node name in front of service names, but not in front of topic names.
 - A payload is CDR: the four bytes `00 01 00 00`, then the fields in little-endian order. Each number is aligned to its own size, **counted from after those four bytes**. A string is a 32-bit length that includes the final zero, then the characters and the zero.
 - A reply repeats the sequence number and client id from the request's 33-byte attachment (`answer()` does it), or ROS drops the reply.
+- A goal is answered first and handed to the arm after that. If the answer cannot be sent, or the memory pool runs out while sending it, the arm stays where it is.
+- The arm refuses a name whose length does not count exactly one zero, at its end.
+- It also refuses the ID of the last goal that it took, so that this goal is not carried out twice when it comes again. It remembers no other ID. After another goal, after a reset, or under a new ID, a repeated goal moves the arm again. `rclcpp_action` and `ros2 action send_goal` always make up a new ID.
 - `get_result` is answered when the pick ends, not when it is asked. Keep the query, answer it later, then drop it; dropping tells the client that the answer is complete.
 - The arm does not know ROS time. Ignore the source time stamp that ROS shows for its messages.
 
@@ -216,12 +220,13 @@ app/         main.c                  task table and background loop
 boards/      board.h startup.h ...   mps2 (emulated M3, M4F, M33), stm32f405, pc
              stm32f405/overrun.c     the F405's serial interrupt when a byte is lost
 test/        arm_test.c              the arm logic on a PC, with simulated servos (sim.c)
+             action_test.c           the action server: failed answers, repeated goals, broken names
              frame_test.c            serial framing against zenoh-pico's own
              stress.c fasttick.c     topics under constant interruption
              speed.c                 instruction counts
              trace.c                 host CSV traces for the architecture diagrams
              rig.py cable.py         emulated board, pluggable cable, ROS 2 router
-             acceptance.py           27 checks through the normal ROS 2 action client
+             acceptance.py           the whole arm through normal ROS 2 clients
 third_party/  fetch.sh changes.patch  Pico-ROS 3519af8 with zenoh-pico 1.9.0 and Micro-CDR, plus our changes
 ros_ws/      src/arm_msgs            the Pick action and companion interface definitions
 tools/       export_plan.py          writes the single-file form of this plan (add new files to its list)
@@ -267,7 +272,7 @@ Do them in order. Each has a test that passes or fails; do not start the next on
 
 ### M0. Reproduce the starting point (no hardware)
 
-Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times (135 checks).
+Run everything in section 6. **Done when** `check` succeeds and `acceptance` prints "ALL PASSED" five times.
 
 ### M1. A real board, still with the simulated arm
 
