@@ -55,7 +55,7 @@ flowchart TD
 <details>
 <summary>Try the coordinate action in simulation</summary>
 
-With the [test rig running](PLAN.md#5-what-ros-2-sees), send the fixture point in metres relative to `arm_base`.
+With the [test rig running](PLAN.md#6-files-build-and-tests), send the fixture point in metres relative to `arm_base`.
 
 ```bash
 ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick \
@@ -111,7 +111,7 @@ Paths are relative to the repository root. Each row lists the files directly in 
 | [boards/](boards/) | Board interface, startup and common linker sections | [board.h](boards/board.h), [sections.ld](boards/sections.ld), [semihosting.h](boards/semihosting.h), [startup.h](boards/startup.h) |
 | [boards/mps2/](boards/mps2/) | QEMU targets and memory budgets | [board.c](boards/mps2/board.c), [f103c8.ld](boards/mps2/f103c8.ld), [f103cb.ld](boards/mps2/f103cb.ld), [h503.ld](boards/mps2/h503.ld) |
 | [boards/pc/](boards/pc/) | Linux host port | [board.c](boards/pc/board.c) |
-| [boards/stm32f405/](boards/stm32f405/) | F405 board support and memory map | [board.c](boards/stm32f405/board.c), [f405.ld](boards/stm32f405/f405.ld) |
+| [boards/stm32f405/](boards/stm32f405/) | F405 board support and memory map | [board.c](boards/stm32f405/board.c), [f405.ld](boards/stm32f405/f405.ld), [overrun.c](boards/stm32f405/overrun.c) |
 | [port/](port/) | Zenoh clock, memory pool, serial framing and configuration | [make_config.py](port/make_config.py), [port.c](port/port.c), [port.h](port/port.h), [zenoh_generic_platform.h](port/zenoh_generic_platform.h) |
 | [ros/](ros/) | Embedded ROS 2 action server and serialization | [pick_action.c](ros/pick_action.c), [pick_action.h](ros/pick_action.h) |
 | [ros_ws/src/arm_msgs/](ros_ws/src/arm_msgs/) | ROS 2 package metadata and interface generation | [CMakeLists.txt](ros_ws/src/arm_msgs/CMakeLists.txt), [package.xml](ros_ws/src/arm_msgs/package.xml) |
@@ -126,8 +126,8 @@ Paths are relative to the repository root. Each row lists the files directly in 
 | [third_party/](third_party/) | Dependency retrieval, patches and Bazel integration | [BUILD.bazel](third_party/BUILD.bazel), [changes.patch](third_party/changes.patch), [fetch.sh](third_party/fetch.sh), [pico_ros.BUILD](third_party/pico_ros.BUILD) |
 | [platforms/](platforms/) | Bazel CPU targets and toolchains | [BUILD.bazel](platforms/BUILD.bazel) |
 | [tools/](tools/) | Export baseline plan with embedded sources | [export_plan.py](tools/export_plan.py) |
-| [Root](./) | Project overview, design baseline, contributor instructions and builds | [.bazelrc](.bazelrc), [.bazelversion](.bazelversion), [.gitignore](.gitignore), [AGENTS.md](AGENTS.md), [BUILD.bazel](BUILD.bazel), [MODULE.bazel](MODULE.bazel), [Makefile](Makefile), [PLAN.md](PLAN.md), [README.md](README.md), [architecture.md](architecture.md) |
+| [Root](./) | Project overview, design baseline, contributor instructions and builds | [.bazelrc](.bazelrc), [.bazelversion](.bazelversion), [.gitattributes](.gitattributes), [.gitignore](.gitignore), [AGENTS.md](AGENTS.md), [BUILD.bazel](BUILD.bazel), [MODULE.bazel](MODULE.bazel), [Makefile](Makefile), [PLAN.md](PLAN.md), [README.md](README.md), [architecture.md](architecture.md) |
 
-Local outputs include `build/`, `bazel-*`, `ros_ws/{build,install,log}/`, the fetched `third_party/pico-ros/` checkout and generated `port/zenoh_generic_config.h`. The exporter uses an explicit file list. It packages the firmware baseline, so retain the repository for the CAD and companion design.
+Local outputs include `build/`, `bazel-*`, `ros_ws/{build,install,log}/`, the fetched `third_party/pico-ros/` checkout and generated `port/zenoh_generic_config.h`. The exporter uses an explicit file list. It packages the firmware, its tests and `docs/design.md`, so retain the repository for the CAD, the simulators and the electronics.
 
 </details>

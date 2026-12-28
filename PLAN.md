@@ -8,7 +8,7 @@ The simulator accepts only `bolt`, `cup` and `generic`. A successful grasp block
 
 ## 1. How to use this plan
 
-Give it to any AI model or engineer. There are two forms with the same content: the project folder, and one Markdown file that has this plan followed by every source file. To unpack the single file into an empty folder, run this there:
+Give it to any AI model or engineer. There are two forms: the project folder, and one Markdown file that has this plan followed by the firmware, its tests and `docs/design.md`, but not the simulators and the CAD. To unpack the single file into an empty folder, run this there:
 
 ```bash
 python3 -c "
@@ -187,9 +187,13 @@ float32 progress               # 0..1
 
 ```bash
 export RMW_IMPLEMENTATION=rmw_zenoh_cpp
-ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/[::]:7447","serial//dev/ttyACM0#baudrate=921600"];transport/link/tx/lease=2000' \
+ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/127.0.0.1:7447","serial//dev/ttyACM0#baudrate=921600"];transport/link/tx/lease=2000' \
   ros2 run rmw_zenoh_cpp rmw_zenohd
 ```
+
+Only programs on this PC can reach the arm this way. With `tcp/[::]:7447` instead, ROS nodes on other computers can too, but then every device on the network can move the arm.
+
+**The arm does not appear in ROS?** Look at the serial port first. The router says "can be reached" even for a port that does not exist or that it may not open. Put `RUST_LOG=info,zenoh_link_serial=debug` in front of `ros2 run` to see the reason. On Ubuntu your user has to be in the group `dialout`: `sudo usermod -aG dialout $USER`, then log in again. After unplugging, `/dev/ttyACM0` may come back as `/dev/ttyACM1`; the board's name in `/dev/serial/by-id/` stays the same.
 
 Then, in another terminal:
 
@@ -210,7 +214,7 @@ ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, 
 **To add a message, service or action**
 
 1. A type of your own: add the `.msg`, `.srv` or `.action` file to `ros_ws/src/arm_msgs`, list it in `CMakeLists.txt`, and run `colcon build`. Standard types are already there.
-2. Print its type hashes. A standard type has its file in `/opt/ros/jazzy/share`, for example `sensor_msgs/msg/JointState.json`. An action needs the hashes of `_SendGoal`, `_GetResult` and `_FeedbackMessage`:
+2. Print its type hashes. A standard type has its file in `/opt/ros/jazzy/share`, for example `sensor_msgs/msg/JointState.json`. An action needs the hashes of `_SendGoal`, `_GetResult` and `_FeedbackMessage`. After a change, always update the arm and the PC together: each of the three is checked on its own, so if only one side has the new result, goals are accepted and the arm moves, but the result never arrives:
    ```bash
    python3 -c "import json,sys; [print(h['type_name'], h['hash_string']) for h in json.load(open(sys.argv[1]))['type_hashes']]" \
      ros_ws/install/arm_msgs/share/arm_msgs/action/Pick.json
@@ -230,6 +234,7 @@ port/        port.h port.c           memory pool, serial framing and clock for z
              make_config.py          writes the two zenoh-pico configuration headers
 app/         main.c                  task table and background loop
 boards/      board.h startup.h ...   mps2 (emulated M3, M4F, M33), stm32f405, pc
+             stm32f405/overrun.c     the F405's serial interrupt when a byte is lost
 test/        arm_test.c              the arm logic on a PC, with simulated servos (sim.c)
              frame_test.c            serial framing against zenoh-pico's own
              stress.c fasttick.c     topics under constant interruption
@@ -266,7 +271,7 @@ python3 test/rig.py m3                      # an emulated arm to play with; it p
 
 | Build | Processor | Memory limits it is held to |
 |---|---|---|
-| `m3` | Cortex-M3 | STM32F103C8: 64 KB flash, 20 KB RAM. Only link-time optimisation (`-flto`) makes it fit. Its memory pool is 11 KB, the others have 12 |
+| `m3` | Cortex-M3 | STM32F103C8: 64 KB flash, 20 KB RAM. Only link-time optimisation (`-flto`) makes it fit. Its memory pool is 11 KB, the other boards have 12, and the PC build has 48 |
 | `m4f` | Cortex-M4F | STM32F103CB: 128 KB flash, 20 KB RAM |
 | `m33` | Cortex-M33 | STM32H503: 128 KB flash, 32 KB RAM |
 | `f405` | STM32F405 with its own serial port | its own: 1 MB flash, 128 KB RAM |
@@ -278,7 +283,7 @@ Run `acceptance` on an otherwise idle computer. Under load the emulated boards l
 
 ## 7. Milestones
 
-Do them in order. Each has a test that passes or fails; do not start the next one before it passes.
+Do them in order. Each has a test that passes or fails; do not start the next one before it passes. For M2 to M5, `docs/design.md` is the newer document and decides where the two disagree. It moves perception and the actions that clients use to a Linux companion.
 
 ### M0. Reproduce the starting point (no hardware)
 
@@ -290,10 +295,11 @@ This proves the chip, the clock and the ROS link before anything can move.
 
 - Copy `boards/stm32f405` to a folder for your board. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
 - Check that the interrupt lines in `app/main.c` (20 and 21) are not used by anything else on your chip.
+- Give `pick_task` two things that the simulated servos never asked for, while nothing can break. A ramp: today the hand goes from rest to full speed in one 10 ms step, which is about 3 g. And an early end when the hand meets something on the way down: today it presses on until the time limit ends the pick.
 - Add a watchdog that only `servo_task` feeds, so a hung control loop resets the chip.
 - Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset.
 
-**Done when** a pin toggled in `servo_task` shows 1 ms on an oscilloscope while ROS commands arrive, all acceptance checks pass over the real cable, and the arm is visible in ROS again after each of 20 cable pulls and 20 resets.
+**Done when** a pin toggled in `servo_task` shows 1 ms on an oscilloscope while ROS commands arrive, the watchdog resets the chip when you let `servo_task` hang, and also `pick_task` (`servo_task` must not feed it if `pick_task` has not run for 50 ms), all acceptance checks pass over the real cable, and the arm is visible in ROS again after each of 20 cable pulls and 20 resets.
 
 ### M2. Real servos
 
@@ -324,14 +330,14 @@ This proves the chip, the clock and the ROS link before anything can move.
   - It takes 11.5 KB/s of the cable, whether or not anyone listens. That is an eighth of 921600 baud but all of 115200 baud, where goal answers slowed from 40 ms to between 250 and 800.
   - It takes 0.9 KB of the memory pool, so make the pool 1 KB bigger. That still fits an F103.
 - Write the ROS 2 node that takes an object's position from the camera, converts it to the arm's base frame with tf2, sends the goal, and reconciles its UUID and physical state before any retry.
-- Add a launch file that starts the router with the settings of section 5.
+- Add a launch file that starts the router with the settings of section 5, and stops with a clear message if it cannot open the serial port.
 
 **Done when** RViz moves in step with the real arm, and "pick the cup" from a camera detection works 9 times out of 10.
 
 ### M5. More skills
 
-- Start with `place`. Permit a new pick only after verified release. The current simulator requires a zero-load reading and has no release action.
-- A skill is a function in `arm/` with its own command and status topics, tests in `test/arm_test.c`, and an action in `ros/`.
+- Start with the motion and the release behind `/arm/place`, the companion's action. Permit a new pick only after verified release. The current simulator requires a zero-load reading and has no release action.
+- A skill is a function in `arm/` with tests in `test/arm_test.c`, and an action in `ros/`. It must not be a second task: `joint_target` has one writer (rule 2), so one task runs all skills and accepts one command at a time.
 - Each further action server costs about 6 KB of RAM (5.3 KB from the pool, 0.6 KB fixed), so raise `PORT_POOL_BYTES`. On an F103 that does not fit; there, use one action with a skill name in the goal.
 
 **Done when** "pick, place there, pick the next" runs 20 times in a row without a person.
@@ -361,6 +367,7 @@ Almost all of these cost a failure during development. The code already handles 
 | Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only in `EMULATED` builds |
 | `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |
 | Serial bytes lost (seen coming, not suffered) | A task has the same priority as the serial interrupt, or a higher one | Priority 1 is kept for the serial interrupt |
+| The board freezes after a lost byte (seen coming, not suffered) | A receive overrun raises the serial interrupt as well. Left uncleared, it comes back at once, and no task runs until the next byte arrives | `boards/stm32f405/board.c` clears it by reading SR and then DR, and `overrun.c` next to it tests that, because the emulator never loses a byte. Every new board file has to do the same; an STM32H5 needs `USART_ICR`, and there the freeze would be permanent |
 | The arm leaps on some paths | Above the base, behind the base, and at full stretch a small step of the hand needs a large joint move | `arm_ik()` refuses those places, and the path waits for a joint that falls behind |
 | The arm leaps when servo power comes back (seen in simulation) | It sagged without power, and the last command is from before the cut | `servo_task` starts again from the measured pose and skips the targets published before that (`stale`) |
 | A reset opens a loaded hand (seen in simulation) | Holding the measured opening leaves no squeeze | At start-up `servo_task` commands "closed" if it feels a load, even if that is only a touch |
@@ -393,7 +400,7 @@ Historical emulation results from before the control changes. Remeasure timing, 
 
 ## 10. Not tested yet
 
-- **Real chips.** Clock and pin set-up do not exist for the F405 board file (it refuses to build without `EMULATED`), and no STM32H5 board file has been written. The M3 and M33 results are for the processor cores and memory sizes of an STM32F103C8 and an STM32H503, not for their serial ports, clocks and other peripherals.
+- **Real chips.** The F405 board file lacks the clock set-up (it refuses to build without `EMULATED`), and its pin set-up has never run on a chip. No STM32H5 board file has been written. The M3 and M33 results are for the processor cores and memory sizes of an STM32F103C8 and an STM32H503, not for their serial ports, clocks and other peripherals.
 - **Real servos, gripper and grip sensing.** Link lengths, speeds, openings and forces are example values.
 - **Electrical noise, long cables, and runs longer than five minutes.**
 - **ROS 2 versions other than Jazzy.**
@@ -404,8 +411,11 @@ Use the default until the owner of the arm answers.
 
 | Question | Default |
 |---|---|
-| How many joints, what lengths, which servos (pulse, serial bus, CAN)? | Four joints and a gripper with example lengths; servo driver not written |
-| How does the gripper feel an object: motor current, sensor, nothing? | A force value arrives with the joint state |
+| How many joints, what lengths, which servos (pulse, serial bus, CAN)? | Four joints and a gripper with example lengths; servo driver not written. The CAD shows MG996R and MG90S servos, which report neither position nor load. M2 and M3 need both, so decide before printing the brackets |
+| How does the gripper feel an object: motor current, sensor, nothing? | A force value arrives with the joint state. The CAD shows a piezo film, which feels a touch but not a lasting grip |
+| How heavy is the heaviest object, and how far out? | Not decided. By the shapes and densities in the CAD, holding 100 g at 240 mm takes about 7.7 kg·cm at the shoulder, 5 of them for the arm itself. That is about 70 % of the most an MG996R can do at 6 V, and more at 4.8 V, for as long as the arm holds the object. Allow for about three times the holding torque, or add a spring |
+| Is the hand in line with the arm? | The controller takes that for granted. In the CAD the hand sits 5.4 mm beside the plane of the arm and 16 mm nearer to the base, so it would miss every point by about 17 mm. Change the CAD, or give `arm_ik()` and `arm_fk()` both offsets |
+| How wide may the base be? | The controller only keeps the fingertips 80 mm away from the yaw axis (`R_MIN` in `arm/arm.c`). The CAD shows a box of 160 × 160 mm, 150 mm high, and the hand can hit it. Print a narrower one. Or put the hand in line (see above) and raise `R_MIN` to about 140 mm: the gripper servo hangs 20 mm nearer to the base than the fingertips, so the corners need 133 mm |
 | Which board? | An STM32H5 Nucleo board |
 | Serial cable or Ethernet to the PC? | Serial at 921600 baud |
 | Who converts camera positions to the arm's base frame? | The planned Linux companion |
