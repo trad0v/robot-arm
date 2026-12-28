@@ -64,7 +64,11 @@ static pick_status_t pick(const char *object, vec3_t at, trick_t trick, pick_pha
     for (int i = 0; i < 7000; i++) {
         step();
         if (!pick_status_read(&st) || st.id != id) continue;
-        if (st.phase >= PICK_DONE) { sim_zero_grip = false; return st; }
+        if (st.phase >= PICK_DONE) {
+            if (trick == CANCEL) for (int k = 0; k < 5; k++) servo_task();               /* the opening is still wrong when the arm stops */
+            sim_zero_grip = false;
+            return st;
+        }
         if (st.phase == when) later++;
         if (st.phase == when && trick == CANCEL) { sim_zero_grip = true; if (hung++ == 8) pick_cancel_publish(&id); }     /* 80 ms after the opening went wrong */
         if (trick == NO_OPENING) sim_zero_grip = st.phase == when && hung++ % 10 < 9;   /* 90 ms wrong, 10 ms right */
@@ -449,7 +453,8 @@ int main(void) {
             for (int i = 0; i < 100; i++) step();
             ok = ok && !pick_ready();
             sim_dead_encoder = which;
-            if (k % 2) sim_cut = 1;                            /* emergency stop, short or long */
+            if (k % 3 == 1) sim_cut = 1;                       /* emergency stop, short or long, or only no answer for a while */
+            else if (k % 3 == 2) sim_silence = 25;
             else sim_unpowered = true;
             for (int i = 0; i < 100; i++) step();
             sim_unpowered = false;
@@ -465,7 +470,7 @@ int main(void) {
     }
     check("a joint reads wrong for 65 ms during descend, and 5 replies are missing: the pick goes on", survived == 5);
     check("the same, but servo power is gone in these 5 ms: ends the pick, and the arm holds the pose it is in", stood == 10);
-    check("an encoder dies during descend, at once or at 20 rad/s: ends the pick after 0.1 s, the arm lets go, no leap, and no command after an emergency stop", noticed == 5);
+    check("an encoder dies during descend, at once or at 20 rad/s: ends the pick after 0.1 s, the arm lets go, no leap, and no command after an emergency stop or 25 ms without an answer", noticed == 5);
     bool undisturbed = true;
     for (float share = 0.002f; share < 0.05f; share *= 1.2f) {
         sim_dead_encoder = 5;
