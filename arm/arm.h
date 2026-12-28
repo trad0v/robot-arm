@@ -33,13 +33,15 @@ void servo_task(void);                                        /* 1 kHz */
 void pick_task(void);                                         /* 100 Hz */
 /* Provided by the board (or by the simulator).
    read: false while the driver cannot vouch for every joint: before the first reply, when a servo does not answer, or when
-   it has no power. Replies count for up to 10 ms. Never fill in an older one or the commanded value, because the arm may
-   have sagged or been pushed. Ask each servo at least 200 times per second, and do not filter its angles: PLAN.md
-   says why.
+   it has no power. Replies count for up to 10 ms, but not those from before a loss of power. Never fill in an older one or
+   the commanded value, because the arm may have sagged or been pushed. Ask each servo at least 200 times per second, and do
+   not filter its angles: PLAN.md says why.
    grip_force: newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise: with
    any other value the arm refuses goals, and above 0 it closes the hand after a reset. NaN while it is unknown. The arm does
    not start before the force has been valid for 20 ms. Without a sensor, return 0.
-   write: not called after a false. A servo that gets its power back must wait for the next write, not go back to the last one.
+   write: not called after a false. That makes the last command void. The driver must not repeat it either, neither from the
+   buffer of its bus transfers nor with a timer that goes on sending pulses: a servo that gets its power back waits for the
+   next write.
    power_lost: true if the servos have been without power since the last call, however briefly. The driver has to remember it,
    for example with an interrupt on a second contact of the emergency stop: a short cut fits between two replies, and a missing
    reply says nothing about the power. Until the driver has told it, it drops all commands. The pick ends, and the arm stands

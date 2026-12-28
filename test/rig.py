@@ -43,6 +43,7 @@ if __name__ == '__main__':       # an emulated arm to play with: python3 test/ri
     print(f'''The arm is on. In another terminal, with ROS 2 and ros_ws/install sourced:
   export ROS_DOMAIN_ID=0 RMW_IMPLEMENTATION=rmw_zenoh_cpp ZENOH_CONFIG_OVERRIDE='{os.environ['ZENOH_CONFIG_OVERRIDE']}'
   ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{{object: bolt, position: {{x: 0.25, y: 0.05, z: 0.02}}}}'
+A bolt at x 0.20, y 0.12, z 0.02 stands under an emergency stop: the hand taps it on its way down, and the pick is aborted.
 Type pull or plug (the cable), off or on (the power), log, or Ctrl-D to stop.''', flush=True)
     do = {'pull': rig.cable_out, 'plug': rig.cable_in, 'off': rig.power_off, 'on': rig.power_on, 'log': lambda: print('\n'.join(rig.log()), flush=True)}
     for line in sys.stdin: do.get(line.strip(), lambda: print('?', flush=True))()

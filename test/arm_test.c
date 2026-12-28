@@ -47,10 +47,12 @@ static void unload(void) {
 typedef enum { NOTHING, CANCEL, STEAL, JAM, PUSH, INVALID_FORCE, POWER_CUT, DEAD_ENCODER, WRONG_REPLY, WRONG_AND_CUT, HANG, SILENCE, CUT, ZEROS, NO_OPENING, DEAD_OPENING, NEAR_COMMAND, NO_ANGLE, BLIND_CANCEL, BLIND_GOAL } trick_t;
 static int which;                                              /* DEAD_ENCODER, WRONG_REPLY, WRONG_AND_CUT and NO_ANGLE: the joint, 1 to 4 */
 static float off_by;                                           /* BLIND_GOAL: from the shoulder to the first target of the new job */
-static bool stayed;                                            /* WRONG_AND_CUT: from the moment when power is back until the angle is right again */
+static bool limp;                                              /* WRONG_AND_CUT: no command until the angle is right again, and then the arm holds its pose */
 static bool believed;                                          /* NEAR_COMMAND: servo_task has passed the wrong angle on */
 static float falls;                                            /* DEAD_ENCODER: so fast its angle runs to 0 [rad per ms] */
-static int offset, quiet;                                      /* SILENCE and CUT begin this many ms into the step, and last this many ms */
+static int offset, quiet;                                      /* SILENCE and CUT begin this many ms into a step, and last this many ms */
+static int late;                                               /* CUT: pick_task is held up for this many ms */
+static bool tapped;                                            /* BLIND_CANCEL: somebody taps the emergency stop as well */
 static int later;                                              /* steps in the phase of the trick until the pick ended */
 static uint32_t id;
 static pick_status_t pick(const char *object, vec3_t at, trick_t trick, pick_phase_t when) {
@@ -97,20 +99,23 @@ static pick_status_t pick(const char *object, vec3_t at, trick_t trick, pick_pha
             else sim_silence = 5;                              /* or only some replies are lost */
             servo_task();
             for (int k = 0; k < (trick == WRONG_AND_CUT ? 14 : 4); k++) { if (trick == WRONG_AND_CUT) sim_push(which % 4, 0.007f); servo_task(); }
-            sim_dead_encoder = 0; board_servo_read(&good); sim_dead_encoder = which;
-            for (int k = 0; k < 4; k++) {
-                unsigned sent = sim_commands;
-                step();
-                if (sim_commands != sent + 10) sim_push(1, -0.03f);                       /* without commands, the arm falls */
-            }
+            unsigned sent = sim_commands;
+            for (int k = 0; k < 4; k++) { if (trick == WRONG_AND_CUT) sim_push(which == 2 ? 2 : 1, -0.03f); step(); }       /* without commands, the arm falls */
+            limp = sim_commands == sent;
             sim_dead_encoder = 0;
-            joint_state_t then;
-            stayed = board_servo_read(&then);
-            for (int i = 0; i < 4; i++) stayed = stayed && fabsf(then.q[i] - good.q[i]) < (i == which - 1 ? 0.05f : 1e-5f);
+            sim_gap = 0.0f;
+            servo_task();
+            limp = limp && sim_commands == sent + 1 && sim_gap == 0.0f;
         }
         if (trick == HANG) sim_hanging = st.phase == when && hung++ / 10 == 3;           /* 0.1 s, in which the arm moves on */
         if (st.phase == when && trick == SILENCE && hung++ == 0) { for (int k = 0; k < offset; k++) servo_task(); sim_silence = quiet; }
-        if (st.phase == when && trick == CUT && hung++ == 0) { for (int k = 0; k < offset; k++) servo_task(); sim_cut = quiet; servo_task(); sim_gap = 0.0f; }
+        if (st.phase == when && trick == CUT && hung++ == (when == PICK_APPROACH ? 0 : 2 * offset)) {      /* an approach can be short */
+            for (int k = 0; k < offset; k++) servo_task();
+            sim_cut = quiet;
+            servo_task();
+            sim_gap = 0.0f;
+            for (int k = 0; k < late; k++) servo_task();
+        }
         if (st.phase == when && (trick == BLIND_CANCEL || trick == BLIND_GOAL) && hung++ == 0) {
             sim_dead_encoder = 1;
             sim_jammed = true;
@@ -118,6 +123,8 @@ static pick_status_t pick(const char *object, vec3_t at, trick_t trick, pick_pha
                 sim_push(1, 0.004f);
                 servo_task();
                 if (k == 20) pick_cancel_publish(&id);
+                if (k == 60 && tapped) sim_cut = 1;
+                if (k == 61) sim_gap = 0.0f;
                 if (k == 40 && trick == BLIND_GOAL) { pick_plan("cup", (vec3_t){ 0.20f, -0.10f, 0.03f }, &job); job.id = ++id; pick_cmd_publish(&job); }
                 if (k % 10 == 0) pick_task();
             }
@@ -448,7 +455,7 @@ int main(void) {
         unload();
         stood += ended(pick("bolt", bolt, WRONG_AND_CUT, PICK_DESCEND), PICK_FAILED, "joint feedback lost");
         for (int i = 0; i < 20; i++) step();
-        stood += stayed && pick_ready() && ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object");
+        stood += limp && pick_ready() && ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object");
         unload();
         fflush(stdout);
         if (fork() == 0) {                                     /* the controller stops for good, so every joint gets a process of its own */
@@ -481,7 +488,7 @@ int main(void) {
         noticed += status == 0;
     }
     check("a joint reads wrong for 65 ms during descend, and 5 replies are missing: the pick goes on", survived == 5);
-    check("the same, but servo power is gone for 15 ms, and somebody pushes another joint: ends the pick, and the arm holds its pose from the first ms on", stood == 10);
+    check("the same, but servo power is gone for 15 ms, and somebody pushes another joint: ends the pick, no command until the angle is right again, and then the arm holds the pose it is in", stood == 10);
     check("an encoder dies during descend, at once or at 20 rad/s: ends the pick after 0.1 s, the arm lets go, no leap, and no command after an emergency stop or 25 ms without an answer", noticed == 5);
     bool undisturbed = true;
     for (float share = 0.002f; share < 0.05f; share *= 1.2f) {
@@ -525,6 +532,11 @@ int main(void) {
         check(name, ok && (p != PICK_LIFT || sim_holding()));
         unload();
     }
+    tapped = true;
+    bool voided = ended(pick("bolt", bolt, BLIND_CANCEL, PICK_DESCEND), PICK_CANCELED, "canceled") && sim_gap == 0.0f;
+    tapped = sim_jammed = false;
+    for (int i = 0; i < 10; i++) step();
+    check("the same, and somebody taps the emergency stop as well: the old command does not come back", voided && pick_ready());
     check("the same, and a new goal comes before the yaw is right again: it begins where the arm is now",
           ended(pick("bolt", bolt, BLIND_GOAL, PICK_DESCEND), PICK_FAILED, "gripper closed on nothing") && off_by < 0.03f);
     pick("bolt", bolt, CANCEL, PICK_DESCEND);
@@ -533,10 +545,14 @@ int main(void) {
     board_servo_read(&before);
     joint_target_t halt = { .mode = TARGET_HOLD }, later_on = { .pose.grip = before.grip, .mode = TARGET_TRACK };
     memcpy(later_on.pose.q, before.q, sizeof before.q);
-    joint_target_publish(&halt);
     sim_dead_encoder = 1;
     sim_jammed = true;
-    for (int k = 1; k <= 75; k++) { sim_push(1, 0.004f); servo_task(); if (k == 40) joint_target_publish(&later_on); }
+    for (int k = 1; k <= 75; k++) {
+        sim_push(1, 0.004f);
+        servo_task();
+        if (k == 20) joint_target_publish(&halt);
+        if (k == 40) joint_target_publish(&later_on);
+    }
     sim_dead_encoder = 0;
     servo_task();
     sim_jammed = false;
@@ -566,6 +582,36 @@ int main(void) {
         check(quiet == 1 ? "an emergency stop shorter than 1 ms, so that no reply is missing: ends the pick whenever it comes, the arm stays, and a load too"
                          : "the same for 5 ms", over == 42);
     }
+    late = 45;
+    quiet = 1;
+    offset = 0;
+    check("the same, and pick_task hears of it only 55 ms later: the pick ends, too", ended(pick("bolt", bolt, CUT, PICK_DESCEND), PICK_FAILED, "joint feedback lost") && sim_gap == 0.0f);
+    late = 0;
+    for (int i = 0; i < 10; i++) step();
+    int swung = 0;
+    for (int i = 0; i < 16; i++) {                             /* each joint there and back, twice, and cuts of two lengths */
+        sim_jammed = true;
+        for (int k = 0; k < 150; k++) { sim_push(i / 4, i % 2 ? -0.004f : 0.004f); servo_task(); }        /* 0.6 rad away from its command */
+        board_servo_read(&before);
+        sim_dead_encoder = i / 4 + 1;
+        sim_signal = i % 2 ? 0.0f : 1.0f - 0.3f / before.q[i / 4];                   /* 0, or half-way between the joint and its command */
+        sim_cut = i % 4 < 2 ? 1 : 19;
+        servo_task();
+        sim_jammed = false;                                    /* let go */
+        unsigned sent = sim_commands;
+        for (int k = 0; k < 80; k++) { if (k == 40) sim_silence = 3; servo_task(); }
+        swung += sim_commands != sent;
+        sim_dead_encoder = 0;
+        board_servo_read(&before);
+        for (int k = 0; k < 10; k++) step();
+        board_servo_read(&after);
+        swung += memcmp(before.q, after.q, sizeof before.q) != 0;
+        sim_gap = 0.0f;
+        servo_task();
+        swung += sim_gap != 0.0f || !pick_ready();
+    }
+    check("somebody has pushed a joint 0.6 rad away, taps the emergency stop and lets go, and just then this joint reads wrong for 80 ms: it does not swing back", swung == 0);
+    sim_signal = 0.0f;
     int let_go = 0;
     sim_jammed = true;
     for (int i = 0; i < 16; i++) {                             /* each joint there and back, twice: the second time, the next encoder is wrong for 40 ms */
@@ -578,21 +624,11 @@ int main(void) {
         }
         servo_task();
         let_go += sim_gap == 0.0f;
-        for (int k = 0; k < 4; k++) step();
+        for (int k = 0; k < 8; k++) step();
         let_go += pick_ready();
     }
-    for (int k = 0; k < 75; k++) { sim_push(1, 0.004f); servo_task(); }
-    sim_dead_encoder = 2;
-    sim_cut = 1;
-    servo_task();
-    sim_gap = 0.0f;
-    servo_task();
-    float short_of = sim_gap;
-    sim_dead_encoder = 0;
     sim_jammed = false;
-    for (int k = 0; k < 4; k++) step();
     check("somebody pushes a joint at 4.5 rad/s, and hits the emergency stop for 19 ms at the beginning and at the end: the arm holds the pose it is in", let_go == 32);
-    check("the same with the shoulder 0.3 rad away from its command, and its angle is wrong: it does not turn by more than 0.2 rad", fabsf(short_of - 0.1f) < 0.001f && pick_ready());
     int gave_in = 0, went_on = 0;
     quiet = 5;
     for (pick_phase_t p = PICK_APPROACH; p <= PICK_LIFT; p++) for (offset = 0; offset < 10; offset++) {
@@ -753,8 +789,9 @@ int main(void) {
         for (int k = 0; k < 10; k++) step();
         leapt_by = fmaxf(leapt_by, sim_gap);
     }
-    check("servo power returns, and some of the first samples are wrong: no leap", leapt_by < 0.05f && pick_ready());
     sim_flaky = false;
+    for (int k = 0; k < 10; k++) step();
+    check("servo power returns, and some of the first samples are wrong: no leap", leapt_by < 0.05f && pick_ready());
 
     int n[3] = { 0 }; leap = lag = 0; srand(1);                /* anywhere to anywhere: every pick must end, no joint may leap */
     for (int i = 0; i < 1500; i++) {

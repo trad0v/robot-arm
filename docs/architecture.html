@@ -147,7 +147,7 @@ function runtime(){
 const incidents=[
  ['Goal refused','Unknown preset, occupied hand or bad point','Reject before motion','Keep the previous goal record.','Rejected'],
  ['Cancel received','The server accepts a matching cancel','Hold measured joints','Preserve the grip command under load.','Canceled'],
- ['Motion fault','Timeout, path error, slip, force¹ or joints unknown','Replace the target','Hold the measured pose before reporting.','Aborted'],
+ ['Motion fault','Timeout, path error, slip, force¹ or joints unknown','Replace the target','Hold the next measured pose that can be trusted.','Aborted'],
  ['Cable unplugged','The job was already accepted','Continue locally','Query the same UUID after reconnecting.','Recover'],
  ['Board restarted','The previous UUID is lost','Reconcile the grip','Confirm the physical state before retrying.','Unknown']
 ];
