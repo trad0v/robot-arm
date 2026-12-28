@@ -1,6 +1,6 @@
 """Picks in a row in Gazebo, with the real contacts, but without a window and without the sensors.
 
-Run `source env.bash` and then `python3 test_lift.py`. It takes about a minute and a half and leaves a running bench alone.
+Run `source env.bash` and then `python3 test_lift.py`. It takes about two minutes and leaves a running bench alone.
 """
 import json
 import math
@@ -43,14 +43,19 @@ def main():
             def start(*command, out=log_out):
                 return subprocess.Popen(command, env=ENV, stdout=out, stderr=log_out, start_new_session=True)
 
-            bridge = Path(get_package_prefix('ros_gz_bridge'), 'lib/ros_gz_bridge/parameter_bridge')
-            running = [
-                start('gz', 'sim', '-s', '-r', str(Path(folder, 'arm.sdf'))),
-                start(str(bridge), '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock', '/arm/gz/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
-                      *(f'/arm/gz/cmd/{joint}@std_msgs/msg/Float64]gz.msgs.Double' for joint in JOINTS)),
-                start('gz', 'topic', '-e', '--json-output', '-t', '/world/bench/dynamic_pose/info', out=poses_out)]
+            running = [start('gz', 'sim', '-s', '-r', str(Path(folder, 'arm.sdf'))),
+                       start('gz', 'topic', '-e', '--json-output', '-t', '/world/bench/dynamic_pose/info', out=poses_out)]
             try:
-                run_all(poses, log, Path(folder))
+                end = time.monotonic() + 60
+                while '\n' not in poses.read_text():
+                    if time.monotonic() > end:
+                        sys.exit('Gazebo does not run:\n' + log.read_text()[-3000:])
+                    time.sleep(0.2)
+                # The bridge starts last, as in start.sh. Together with Gazebo, some of the joints may never get a command.
+                bridge = Path(get_package_prefix('ros_gz_bridge'), 'lib/ros_gz_bridge/parameter_bridge')
+                running.append(start(str(bridge), '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock', '/arm/gz/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
+                                     *(f'/arm/gz/cmd/{joint}@std_msgs/msg/Float64]gz.msgs.Double' for joint in JOINTS)))
+                run_all(poses, Path(folder))
             finally:
                 for process in reversed(running):
                     os.killpg(process.pid, signal.SIGTERM)
@@ -61,7 +66,7 @@ def main():
                         os.killpg(process.pid, signal.SIGKILL)
 
 
-def run_all(poses, log, folder):
+def run_all(poses, folder):
     def messages(since=0):
         """The poses of all links and of the part by their names, for every message since then."""
         for line in poses.read_text().splitlines()[since:]:
@@ -86,15 +91,22 @@ def run_all(poses, log, folder):
     def replay(*options, **more):
         return subprocess.run([sys.executable, HERE / 'replay.py', *options], env={**ENV, **more}, capture_output=True, text=True, timeout=300)
 
-    def pick(name, *options, **more):
-        since = now()
+    def begin():
+        return subprocess.Popen([sys.executable, HERE / 'replay.py'], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+    def pick(name, *options, held=False, **more):
+        since, old = now(), list(messages())[-1]['test_piece']['id']
         run = replay(*options, **more)
         time.sleep(1)
-        seen = heights(since)
-        dropped = any(height < before - 2 and height > lying + 1 for before, height in zip(seen, seen[1:]))    # seen on the way down
-        check(f'{name}: the part is back in its place at once, and the hand lifts it and holds it',
-              run.returncode == 0 and min(seen) < lying + 1 and not dropped and seen[-1] > lying + 60,
-              f'lowest {min(seen):.1f} mm, at the end {seen[-1]:.1f} mm{", dropped" if dropped else ""} {run.stderr[-300:]}')
+        seen = [message for message in messages(since) if 'test_piece' in message]
+        first = next((i for i, message in enumerate(seen) if message['test_piece']['id'] != old), -1)    # the part is made anew here
+        away = math.dist(place(seen[first], 'hand'), place(start, 'hand'))
+        below = [place(message, 'hand')[2] - place(message, 'test_piece')[2] for message in seen[:first]]
+        slipped = max(below) - min(below) if held else 0
+        back, end = (place(seen[i], 'test_piece')[2] for i in (first, -1))
+        check(f'{name}: the arm goes to its start{" with the last part" if held else ""}, the part is put back, and the hand lifts it and holds it',
+              run.returncode == 0 and away < 15 and slipped < 40 and abs(back - lying) < 1 and end > lying + 60,
+              f'{away:.1f} mm from the start, {slipped:.1f} mm slipped, put back at {back:.1f} mm, at the end {end:.1f} mm {run.stderr[-300:]}')
 
     def stays(name, runs, codes, says=''):
         """These replays leave the part in the hand."""
@@ -105,51 +117,63 @@ def run_all(poses, log, folder):
         check(name, [run.returncode for run in done] == codes and says in done[-1].stderr and min(still) > lying + 60,
               f'exit {[run.returncode for run in done]}, lowest {min(still):.1f} mm, {done[-1].stderr.strip().splitlines()[-1]}')
 
-    end = time.monotonic() + 60
-    while not heights():
-        if time.monotonic() > end:
-            sys.exit('Gazebo does not run:\n' + log.read_text()[-3000:])
-        time.sleep(0.2)
     lying, start = heights()[-1], next(messages())
-    fallen = service('set_pose/blocking', 'Pose', 'name: "test_piece", position: {x: 0.3, y: -0.15, z: 0.02}, orientation: {x: 0.7071, w: 0.7071}')
+    fallen = service('set_pose/blocking', 'Pose', 'name: "test_piece", position: {x: 2, z: 0.1}, orientation: {x: 0.7071, w: 0.7071}')
     time.sleep(0.5)
-    check('before the first pick, the part lies on its side in another place', fallen and heights()[-1] < lying - 1, f'{heights()[-1]:.1f} mm')
+    check('before the first pick, the part falls beside the table', fallen and heights()[-1] < -100, f'{heights()[-1]:.0f} mm')
     pick('first pick')
     (folder / 'broken.txt').write_text((HERE / 'pick.txt').read_text() + 'inf\n')
     stays('a dry run, --help, a wrong speed and a damaged trace leave it in the hand',
           [['--check'], ['--help'], ['--speed', '7'], ['--trace', str(folder / 'broken.txt')]], [0, 0, 2, 2])
 
     slow = folder / 'gz'                                       # the part goes back late: the trace has to begin after that
-    slow.write_text(f'#!/bin/sh\nsleep 3\nexec {shutil.which("gz")} "$@"\n')
+    slow.write_text(f'#!/bin/sh\nsleep 2\nexec {shutil.which("gz")} "$@"\n')
     slow.chmod(0o755)
-    pick('second pick, at full speed and with a slow gz', '--speed', '1', PATH=f'{folder}:{ENV["PATH"]}')
+    late = {'PATH': f'{folder}:{ENV["PATH"]}'}
+    pick('second pick, at full speed and with a slow gz', '--speed', '1', held=True, **late)
 
     service('control', 'WorldControl', 'pause: true')
     stays('Gazebo is paused: the replay gives up, and leaves it in the hand', [[]], [1], 'press Play')
     service('control', 'WorldControl', 'pause: false')
 
-    since, down = now(), 0
-    broken_off = subprocess.Popen([sys.executable, HERE / 'replay.py'], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    while broken_off.poll() is None and down < 140:            # of 144 mm
-        time.sleep(0.1)
-        down = place(start, 'hand')[2] - min(place(message, 'hand')[2] for message in messages(since))
-    time.sleep(1)                                              # the hand closes around the part
-    broken_off.send_signal(signal.SIGINT)
-    said = broken_off.communicate(timeout=10)[1]
-    check('a replay is broken off while the hand is around the part', broken_off.returncode == 1 and said.startswith('Stopped') and 'Traceback' not in said,
-          f'{down:.0f} mm down, exit {broken_off.returncode} {said.strip()[-200:]}')
-    pick('third pick, after that')
+    def broken_off(name, wait):
+        since, down = now(), 0
+        run = begin()
+        while run.poll() is None and down < 140:               # of 144 mm
+            time.sleep(0.1)
+            down = place(start, 'hand')[2] - min(place(message, 'hand')[2] for message in messages(since))
+        time.sleep(wait)
+        run.send_signal(signal.SIGINT)
+        said = run.communicate(timeout=10)[1]
+        check(f'a replay is broken off while {name}', run.returncode == 1 and said.startswith('Stopped') and 'Traceback' not in said,
+              f'{down:.0f} mm down, exit {run.returncode} {said.strip()[-200:]}')
 
-    removed = service('remove/blocking', 'Entity', 'name: "test_piece", type: MODEL')
-    time.sleep(0.5)
+    broken_off('the open hand is around the part', 0)          # on its way back it closes, and may knock the part over
+    pick('third pick, after that and with a slow gz', '--speed', '1', **late)
+    broken_off('the hand holds the part', 1)
+    # On a slow computer, the part could be back before the arm has left its place.
+    slowed = service('set_physics', 'Physics', 'max_step_size: 0.001, real_time_factor: 0.2')
+    pick('fourth pick, in a slow Gazebo', '--speed', '1', held=True)
+    check('Gazebo was slow, and is as fast as before again', slowed and service('set_physics', 'Physics', 'max_step_size: 0.001, real_time_factor: 1'), '')
+
     since = now()
-    run = replay()
+    first = begin()
+    time.sleep(2)
+    second = replay()
+    first.wait(60)
+    check('a second replay at the same time says that the first is still running, and does not disturb it',
+          first.returncode == 0 and second.returncode == 1 and 'still running' in second.stderr and heights()[-1] > lying + 60,
+          f'exit {first.returncode} and {second.returncode}, at the end {heights()[-1]:.1f} mm {second.stderr.strip()[-200:]}')
+
+    slow.write_text('#!/bin/sh\n')                             # what gz says if Gazebo refuses: nothing
+    since = now()
+    run = replay(**late)
     time.sleep(0.5)
     after = list(messages(since))
-    away = math.dist(place(after[-1], 'finger_left'), place(start, 'finger_left'))
+    away = math.dist(place(after[-1], 'hand'), place(start, 'hand'))
     down = place(after[0], 'hand')[2] - min(place(message, 'hand')[2] for message in after)
     check('the part cannot be put back: the replay says so, and the arm stays at its start',
-          removed and run.returncode == 1 and 'did not put the part back' in run.stderr and away < 2 and down < 1,
+          run.returncode == 1 and 'did not put the part back' in run.stderr and away < 2 and down < 1,
           f'{away:.2f} mm from there, {down:.2f} mm down on the way {run.stderr.strip()[-200:]}')
 
 

@@ -65,7 +65,6 @@ class Traces(unittest.TestCase):
                     run = subprocess.run([sys.executable, HERE / 'pick_trace.py', other, old], capture_output=True)
                     self.assertEqual(run.returncode, status, run.stderr)
 
-
     def test_compilers(self):
         """compare.py, with programs in the place of the compilers. They "compile" a program that prints a text."""
         checks = 'PASS one\nPASS two\nALL PASSED\n'
@@ -100,9 +99,9 @@ class PutBack(unittest.TestCase):
         self.calls = self.folder / 'calls'
         self.env = {'PATH': f'{folder.name}:{os.environ["PATH"]}', 'CALLS': str(self.calls)}
 
-    def answer(self, text, status=0):
+    def answer(self, create, remove='data: true'):
         gz = self.folder / 'gz'
-        gz.write_text(f'#!/bin/sh\necho "$@" >> "$CALLS"\necho "{text}"\nexit {status}\n')
+        gz.write_text(f'#!/bin/sh\necho "$@" >> "$CALLS"\ncase "$*" in */remove/*) echo "{remove}";; *) echo "{create}";; esac\n')
         gz.chmod(0o755)
 
     def test_dry_runs_leave_the_part_alone(self):
@@ -121,10 +120,12 @@ class PutBack(unittest.TestCase):
 
     def test_put_back(self):
         with mock.patch.dict(os.environ, self.env):
-            self.answer('data: true')
-            replay.put_back()
-            self.assertIn('/world/bench/set_pose/blocking', self.calls.read_text())
-            self.assertIn('x: 0.25, y: 0.05, z: 0.01755', self.calls.read_text())
+            for there in ('data: true', 'data: false'):        # or has it been deleted?
+                self.answer('data: true', there)
+                replay.put_back()
+            calls = self.calls.read_text()
+            self.assertLess(calls.index('/world/bench/remove/blocking'), calls.index('/world/bench/create/blocking'))
+            self.assertIn('<pose>0.25 0.05 0.01755 0 0 0</pose>', calls)
             # An empty answer is a no: gz does not print a Boolean that is false.
             for text in ('', 'data: false', 'Service call timed out', 'data: true or not'):
                 self.answer(text)

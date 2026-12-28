@@ -18,10 +18,11 @@ for joint in yaw shoulder elbow wrist left right; do
 done
 if [[ "${1:-}" == --software ]]; then export LIBGL_ALWAYS_SOFTWARE=1; fi
 gz sdf -k "$world"
-# Start the world and the bridge as separate processes. Close Gazebo to exit.
+# Start the world and the bridge as separate processes. Close Gazebo to exit. The bridge waits until Gazebo runs:
+# if both start together, it can happen that some of the joints never get a command.
 bridge_bin="$(ros2 pkg prefix ros_gz_bridge)/lib/ros_gz_bridge/parameter_bridge"
 [[ -x "$bridge_bin" ]] || { echo "Install ros-jazzy-ros-gz-bridge"; exit 1; }
-"$bridge_bin" "${args[@]}" &
+(until timeout 3 gz topic -e -n 1 -t /world/bench/dynamic_pose/info > /dev/null 2>&1; do :; done; exec "$bridge_bin" "${args[@]}") &
 bridge=$!
 cleanup() {
     if [[ -n "${sender:-}" ]]; then
