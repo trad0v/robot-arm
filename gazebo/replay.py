@@ -67,9 +67,11 @@ def main():
         only_one.bind('\0arm_bench_replay_' + os.environ.get('ROS_DOMAIN_ID', '0'))
     except OSError:
         raise SystemExit('Another replay is still running.')
-    # Ctrl-C only leaves a note for spin(). Otherwise Python or ROS breaks off in the middle of a call, with a traceback.
+    # Ctrl-C, start.sh and a closed terminal only leave a note for spin(). Otherwise Python or ROS breaks off in the middle of a call:
+    # with a traceback, or in such a way that the next replay may not hear the bridge.
     stopped = []
-    signal.signal(signal.SIGINT, lambda *_: stopped.append(True))
+    for ending in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(ending, lambda *_: stopped.append(True))
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from rclpy.signals import SignalHandlerOptions
@@ -106,14 +108,14 @@ def main():
         node.create_subscription(Clock, '/clock', tick, qos_profile_sensor_data)
         node.create_subscription(JointState, '/arm/gz/joint_states',
                                  lambda msg: joints.update(zip(msg.name, msg.position)), qos_profile_sensor_data)
-        no_bench = 'No active bench. Start Gazebo and its bridge, and press Play.'
+        no_bench = 'No active bench. Start Gazebo and its bridge, and press Play. If they run already, try again.'
         # The clock has to move, too: a paused Gazebo would pull the part out of the hand, and then nothing would happen.
         wait_for(lambda: clock and clock['now'] != clock['first'] and set(JOINTS) <= set(joints)
                  and all(pub.get_subscription_count() for pub in commands), 120 if args.autoplay else 20, no_bench)
         # First the arm goes to its start, with the part if it holds one. After an interrupted replay, the hand may stand where the part belongs.
         send(trace[0][1])
         wait_for(lambda: all(abs(joints[name] - to) < 0.02 for name, to in zip(JOINTS[:4], trace[0][1])), 20,
-                 'The arm does not get to its start. Is something else moving it?')
+                 'The arm does not get to its start. Is something else moving it? If not, restart Gazebo.')
         put_back()
         if args.autoplay:
             print('Bench connected. Starting the simulated pick in 3 seconds.', flush=True)

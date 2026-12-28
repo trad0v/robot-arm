@@ -91,8 +91,9 @@ def run_all(poses, folder):
     def replay(*options, **more):
         return subprocess.run([sys.executable, HERE / 'replay.py', *options], env={**ENV, **more}, capture_output=True, text=True, timeout=300)
 
-    def begin():
-        return subprocess.Popen([sys.executable, HERE / 'replay.py'], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    def begin(**more):
+        return subprocess.Popen([sys.executable, HERE / 'replay.py'], env={**ENV, **more}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                start_new_session=True)
 
     def pick(name, *options, held=False, **more):
         since, old = now(), list(messages())[-1]['test_piece']['id']
@@ -119,15 +120,17 @@ def run_all(poses, folder):
 
     lying, start = heights()[-1], next(messages())
     fallen = service('set_pose/blocking', 'Pose', 'name: "test_piece", position: {x: 2, z: 0.1}, orientation: {x: 0.7071, w: 0.7071}')
-    time.sleep(0.5)
+    end = time.monotonic() + 10
+    while heights()[-1] > -100 and time.monotonic() < end:
+        time.sleep(0.1)
     check('before the first pick, the part falls beside the table', fallen and heights()[-1] < -100, f'{heights()[-1]:.0f} mm')
-    pick('first pick')
+    pick('first pick, as setup.sh begins it', '--autoplay')
     (folder / 'broken.txt').write_text((HERE / 'pick.txt').read_text() + 'inf\n')
     stays('a dry run, --help, a wrong speed and a damaged trace leave it in the hand',
           [['--check'], ['--help'], ['--speed', '7'], ['--trace', str(folder / 'broken.txt')]], [0, 0, 2, 2])
 
-    slow = folder / 'gz'                                       # the part goes back late: the trace has to begin after that
-    slow.write_text(f'#!/bin/sh\nsleep 2\nexec {shutil.which("gz")} "$@"\n')
+    slow, called = folder / 'gz', folder / 'called'            # the part goes back late: the trace has to begin after that
+    slow.write_text(f'#!/bin/sh\n: > {called}\nsleep 2\nexec {shutil.which("gz")} "$@"\n')
     slow.chmod(0o755)
     late = {'PATH': f'{folder}:{ENV["PATH"]}'}
     pick('second pick, at full speed and with a slow gz', '--speed', '1', held=True, **late)
@@ -136,21 +139,28 @@ def run_all(poses, folder):
     stays('Gazebo is paused: the replay gives up, and leaves it in the hand', [[]], [1], 'press Play')
     service('control', 'WorldControl', 'pause: false')
 
-    def broken_off(name, wait):
-        since, down = now(), 0
-        run = begin()
-        while run.poll() is None and down < 140:               # of 144 mm
+    def broken_off(name, ending, reached, wait=0, **more):
+        since = now()
+        run = begin(**more)
+        while run.poll() is None and not reached(since):
             time.sleep(0.1)
-            down = place(start, 'hand')[2] - min(place(message, 'hand')[2] for message in messages(since))
         time.sleep(wait)
-        run.send_signal(signal.SIGINT)
-        said = run.communicate(timeout=10)[1]
+        if run.poll() is None:
+            os.killpg(run.pid, ending)                         # all programs in a terminal get its Ctrl-C, gz as well
+        said = run.communicate(timeout=20)[1]
         check(f'a replay is broken off while {name}', run.returncode == 1 and said.startswith('Stopped') and 'Traceback' not in said,
-              f'{down:.0f} mm down, exit {run.returncode} {said.strip()[-200:]}')
+              f'exit {run.returncode} {said.strip()[-200:]}')
 
-    broken_off('the open hand is around the part', 0)          # on its way back it closes, and may knock the part over
+    def down(since):                                           # the hand goes 144 mm down
+        return place(start, 'hand')[2] - min(place(message, 'hand')[2] for message in messages(since)) > 140
+
+    called.unlink()
+    broken_off('gz puts the part back', signal.SIGINT, lambda since: called.exists(), **late)
+    check('and gz has put it back all the same', abs(heights()[-1] - lying) < 1, f'at {heights()[-1]:.1f} mm')
+    # The terminal is closed. On its way back the hand closes, and may knock the part over.
+    broken_off('the open hand is around the part', signal.SIGHUP, down)
     pick('third pick, after that and with a slow gz', '--speed', '1', **late)
-    broken_off('the hand holds the part', 1)
+    broken_off('the hand holds the part', signal.SIGTERM, down, wait=1)      # as start.sh does when Gazebo has ended
     # On a slow computer, the part could be back before the arm has left its place.
     slowed = service('set_physics', 'Physics', 'max_step_size: 0.001, real_time_factor: 0.2')
     pick('fourth pick, in a slow Gazebo', '--speed', '1', held=True)
