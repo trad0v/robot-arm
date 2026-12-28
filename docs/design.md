@@ -1,7 +1,7 @@
 # Autonomous tabletop arm • wrist sensing and pick by ID
 
 **Design revision • 26 December 2026**  
-This section defines the target design. It supersedes conflicting mechanical assumptions and future milestones in the baseline plan. Sections 1–11 in [PLAN.md](../PLAN.md) and the firmware sources describe the existing coordinate-based simulator. The ROS package declares the companion interfaces. Their servers and the physical drivers remain planned.
+This section defines the target design. It supersedes conflicting mechanical assumptions and future milestones in the baseline plan. Sections 1–11 in [PLAN.md](../PLAN.md) and the firmware sources describe the existing coordinate-based simulator. The ROS package declares `CanPick` and `PickObject`. The interfaces for `/arm/scan`, `/arm/objects` and `/arm/place`, all servers of the companion and the physical drivers remain planned.
 
 ## Mechanical integration
 

@@ -123,6 +123,12 @@ check-simulators: build/sample
 	@paste -d ' ' build/pick.txt gazebo/pick.txt | awk 'NF != 24 || /nan/ { bad = 1 } \
 	  { for (i = 1; i <= 12; i++) { d = $$i - $$(i + 12); if (d > 0.01 || d < -0.01) bad = 1 } } \
 	  END { print "gazebo/pick.txt is " (bad ? "out of date. If the new motion is right: cp build/pick.txt gazebo/pick.txt" : "up to date"); exit bad }'
+check: check-overrun
+.PHONY: check-overrun
+build/f405/boards/stm32f405/overrun.o: boards/stm32f405/board.c
+build/f405/overrun.elf: build/f405/boards/stm32f405/overrun.o build/f405/core/rt.o
+check-overrun: build/f405/overrun.elf
+	@$(QEMU) -M olimex-stm32-h405 -kernel $< > build/overrun.txt 2>&1; echo "== the F405's serial interrupt when a byte is lost"; cat build/overrun.txt; grep -q '^PASSED' build/overrun.txt
 check-speed-m3: build/m3/speed.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/speed_m3.txt 2>&1; echo "== Cortex-M3"; cat build/speed_m3.txt; grep -q pick_task build/speed_m3.txt
 check-speed-m4f: build/m4f/speed.elf
