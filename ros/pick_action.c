@@ -41,11 +41,12 @@ static size_t read_request(const z_loaned_query_t *q, uint8_t *out, size_t max, 
     return n - 4;
 }
 
-/* rmw_zenoh matches a reply to its request by the sequence number and client id in the attachment. */
-static void answer(const z_loaned_query_t *q, size_t len) {
+/* rmw_zenoh matches a reply to its request by the sequence number and client id in the attachment.
+   false = not sent. With a full memory pool it does not return at all: it jumps back to main(). */
+static bool answer(const z_loaned_query_t *q, size_t len) {
     uint8_t att[33];
     const z_loaned_bytes_t *a = z_query_attachment(q);
-    if (a == NULL || z_bytes_len(a) != sizeof att) return;
+    if (a == NULL || z_bytes_len(a) != sizeof att) return false;
     z_bytes_reader_t rd = z_bytes_get_reader(a);
     z_bytes_reader_read(&rd, att, sizeof att);
     int64_t t = (int64_t)rt_ms() * 1000000;
@@ -56,7 +57,7 @@ static void answer(const z_loaned_query_t *q, size_t len) {
     z_query_reply_options_t opt;
     z_query_reply_options_default(&opt);
     opt.attachment = z_bytes_move(&extra);
-    z_query_reply(q, z_query_keyexpr(q), z_bytes_move(&body), &opt);
+    return z_query_reply(q, z_query_keyexpr(q), z_bytes_move(&body), &opt) == Z_OK;
 }
 
 static void answer_result(const z_loaned_query_t *q, int8_t status, const char *why) {
@@ -79,22 +80,24 @@ static void publish_status(int8_t status) {
 static void on_send_goal(z_loaned_query_t *q, void *ctx) {
     (void)ctx;
     uint8_t in[128], id[16]; char object[32]; double p[3];
+    uint32_t n = 0;                           /* length of the name on the wire, with its final zero */
     ucdrBuffer r;
     bool ok = read_request(q, in, sizeof in, &r) && ucdr_deserialize_array_uint8_t(&r, id, 16)
-           && ucdr_deserialize_string(&r, object, sizeof object) && ucdr_deserialize_array_double(&r, p, 3);
+           && ucdr_deserialize_sequence_char(&r, object, sizeof object, &n)
+           && n > 0 && memchr(object, 0, n) == object + n - 1             /* one zero, and that at the end */
+           && ucdr_deserialize_array_double(&r, p, 3)
+           && !(goal_seq && memcmp(id, goal_id, 16) == 0);                /* the goal we took last, sent again: do not carry it out twice */
     pick_cmd_t job;
     ok = ok && !active && pick_ready() && pick_plan(object, (vec3_t){ (float)p[0], (float)p[1], (float)p[2] }, &job);   /* busy or impossible: say no now */
-    if (ok) {
-        memcpy(goal_id, id, 16);
-        job.id = ++goal_seq;
-        pick_cmd_publish(&job);
-        active = true;
-    }
     ucdrBuffer w; open_writer(&w);
     ucdr_serialize_bool(&w, ok);
     ucdr_serialize_int32_t(&w, (int32_t)(rt_ms() / 1000)); ucdr_serialize_uint32_t(&w, 0);
-    answer(q, ucdr_buffer_length(&w));
-    if (ok) publish_status(ST_EXECUTING);
+    if (!answer(q, ucdr_buffer_length(&w)) || !ok) return;     /* answer first: the arm must not move for a goal that nobody knows was accepted */
+    memcpy(goal_id, id, 16);
+    job.id = ++goal_seq;
+    pick_cmd_publish(&job);
+    active = true;
+    publish_status(ST_EXECUTING);
 }
 
 static void on_get_result(z_loaned_query_t *q, void *ctx) {
@@ -156,6 +159,7 @@ bool pick_action_start(const char *locator) {
         && advertise(&pub_status, "arm/pick/_action/status", "action_msgs::msg::dds_::GoalStatusArray", H_STATUS);
     port_read_timeout(0);
     heard_ms = spoke_ms = rt_ms();
+    if (ok && goal_seq) publish_status(active ? ST_EXECUTING : final_status);     /* the last one may have gone into a dead cable */
     return ok;
 }
 
