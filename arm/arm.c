@@ -339,8 +339,9 @@ void pick_task(void) {
     if (raising) {
         const float *from = moving ? prior.pose.q : start.q;
         /* The shoulder goes up first, and comes down after the elbow. It carries the hand; the others could push it into the table if they
-           were faster. A shoulder that leans far back does not go further, because it may have a stop there. */
-        low = low && now.q[1] < fminf(start.q[1] + 0.2f, 2.0f);
+           were faster. A shoulder that leans far back does not go further, because it may have a stop there. Its command has to get
+           there as well: somebody may be holding the arm up, and let go. */
+        low = low && fminf(now.q[1], from[1]) < fminf(start.q[1] + 0.2f, 2.0f);
         bool wait = from[1] > ready.q[1] && fabsf(now.q[2] - ready.q[2]) > 0.1f;
         memcpy(out.q, from, sizeof out.q);
         if (low) out.q[1] += RAISE_STEP;
@@ -363,7 +364,7 @@ void pick_task(void) {
         /* The joints do not all arrive at the same time, so a hand that straightens up can dip by some millimetres. It may have
            lain on the table: first it goes up as it is, with the fingers as they are. They open when servo_task has just said that
            the hand is still empty. While it doubts a sensor, the last force is an old one. */
-        if (rest > 0.0f && (high_enough(tip, goal.z) || arm_fk(now.q).z > arm_fk(start.q).z + CLEAR)) rest = fmaxf(0.0f, rest - 0.05f * SPEED);
+        if (rest > 0.0f && (high_enough(tip, goal.z) || fminf(tip.z, arm_fk(now.q).z) > arm_fk(start.q).z + CLEAR)) rest = fmaxf(0.0f, rest - 0.05f * SPEED);
         for (int i = 0; i < 4; i++) out.q[i] += rest * beside[i];
         if (!opened && (rest > 0.0f || !news)) out.grip = ready.grip;
         else opened = true;
