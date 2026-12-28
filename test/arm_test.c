@@ -542,23 +542,28 @@ int main(void) {
     pick("bolt", bolt, CANCEL, PICK_DESCEND);
     for (int i = 0; i < 100; i++) step();
     sim_zero_grip = false;
-    board_servo_read(&before);
-    joint_target_t halt = { .mode = TARGET_HOLD }, later_on = { .pose.grip = before.grip, .mode = TARGET_TRACK };
-    memcpy(later_on.pose.q, before.q, sizeof before.q);
-    sim_dead_encoder = 1;
-    sim_jammed = true;
-    for (int k = 1; k <= 75; k++) {
-        sim_push(1, 0.004f);
+    joint_target_t halt = { .mode = TARGET_HOLD }, later_on = { .mode = TARGET_TRACK };
+    for (int tap = 0; tap < 2; tap++) {                        /* the second time, somebody taps the emergency stop as well */
+        board_servo_read(&before);
+        memcpy(later_on.pose.q, before.q, sizeof before.q);
+        later_on.pose.grip = before.grip;
+        sim_dead_encoder = 1;
+        sim_jammed = true;
+        for (int k = 1; k <= 75; k++) {
+            sim_push(1, 0.004f);
+            servo_task();
+            if (k == 20) joint_target_publish(&halt);
+            if (k == 40) joint_target_publish(&later_on);
+            if (k == 60 && tap) sim_cut = 1;
+        }
+        sim_dead_encoder = 0;
         servo_task();
-        if (k == 20) joint_target_publish(&halt);
-        if (k == 40) joint_target_publish(&later_on);
+        sim_jammed = false;
+        for (int i = 0; i < 100; i++) step();
+        board_servo_read(&after);
+        check(tap ? "and so it does after a tap on the emergency stop" : "a stop counts even if a newer target comes before the joints can be trusted again",
+              fabsf(after.q[1] - before.q[1] - 0.3f) < 0.001f);
     }
-    sim_dead_encoder = 0;
-    servo_task();
-    sim_jammed = false;
-    for (int i = 0; i < 100; i++) step();
-    board_servo_read(&after);
-    check("a stop counts even if a newer target comes before the joints can be trusted again", fabsf(after.q[1] - before.q[1] - 0.3f) < 0.001f);
     for (quiet = 1; quiet <= 5; quiet += 4) {
         int over = 0;
         for (pick_phase_t p = PICK_APPROACH; p <= PICK_LIFT; p++) for (offset = 0; offset < 10; offset++) {
