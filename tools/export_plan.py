@@ -11,7 +11,7 @@ boards/stm32f405/board.c boards/stm32f405/f405.ld boards/pc/board.c
 test/sim.c test/trace.c test/arm_test.c test/frame_test.c test/stress.c test/fasttick.c test/speed.c test/cable.py test/rig.py test/acceptance.py
 ros_ws/src/arm_msgs/action/Pick.action ros_ws/src/arm_msgs/action/PickObject.action ros_ws/src/arm_msgs/srv/CanPick.srv ros_ws/src/arm_msgs/CMakeLists.txt ros_ws/src/arm_msgs/package.xml
 third_party/fetch.sh third_party/changes.patch third_party/BUILD.bazel third_party/pico_ros.BUILD
-Makefile MODULE.bazel BUILD.bazel platforms/BUILD.bazel .bazelrc .bazelversion tools/export_plan.py
+Makefile MODULE.bazel BUILD.bazel platforms/BUILD.bazel .bazelrc .bazelversion tools/export_plan.py docs/design.md
 '''.split()
 LANGUAGE = {'.c': 'c', '.h': 'c', '.py': 'python', '.sh': 'bash', '.patch': 'diff', '.xml': 'xml', '.md': 'markdown', '.bazel': 'python', '.BUILD': 'python'}
 FENCE = '`' * 4

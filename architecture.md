@@ -55,7 +55,7 @@ flowchart TD
 <details>
 <summary>Try the coordinate action in simulation</summary>
 
-With the [test rig running](PLAN.md#5-what-ros-2-sees), send the fixture point in metres relative to `arm_base`.
+With the [test rig running](PLAN.md#6-files-build-and-tests), send the fixture point in metres relative to `arm_base`.
 
 ```bash
 ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick \
@@ -126,6 +126,6 @@ Paths are relative to the repository root. Each row lists the files directly in 
 | [tools/](tools/) | Export baseline plan with embedded sources | [export_plan.py](tools/export_plan.py) |
 | [Root](./) | Project overview, design baseline, contributor instructions and builds | [.bazelrc](.bazelrc), [.bazelversion](.bazelversion), [.gitattributes](.gitattributes), [.gitignore](.gitignore), [AGENTS.md](AGENTS.md), [BUILD.bazel](BUILD.bazel), [MODULE.bazel](MODULE.bazel), [Makefile](Makefile), [PLAN.md](PLAN.md), [README.md](README.md), [architecture.md](architecture.md) |
 
-Local outputs include `build/`, `bazel-*`, `ros_ws/{build,install,log}/`, the fetched `third_party/pico-ros/` checkout and generated `port/zenoh_generic_config.h`. The exporter uses an explicit file list. It packages the firmware baseline, so retain the repository for the CAD and companion design.
+Local outputs include `build/`, `bazel-*`, `ros_ws/{build,install,log}/`, the fetched `third_party/pico-ros/` checkout and generated `port/zenoh_generic_config.h`. The exporter uses an explicit file list. It packages the firmware, its tests and `docs/design.md`, so retain the repository for the CAD, the simulators and the electronics.
 
 </details>
