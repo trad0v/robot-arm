@@ -6,8 +6,8 @@ import math
 from pathlib import Path
 import sys
 
-# How much two compilers may differ. They round the last digit in another way, which is 0.001 mm.
-SAME, MM, NEWTON, RAD = 0.0, 0.005, 0.005, 0.00001             # 0.00001 rad is 0.005 mm at the end of the outstretched arm
+# How much two compilers may differ. They round the last digit in another way, which is 0.001 mm or 0.01 N.
+SAME, MM, NEWTON, RAD = 0.0, 0.005, 0.015, 0.00001             # 0.00001 rad is 0.005 mm at the end of the outstretched arm
 COLUMNS = (('time', SAME), ('phase', SAME), ('x', MM), ('y', MM), ('z', MM), ('opening', MM), ('force', NEWTON),
            ('yaw', RAD), ('shoulder', RAD), ('elbow', RAD), ('wrist', RAD), ('held', SAME))
 
@@ -16,22 +16,22 @@ def read(text):
     """All samples as rows of 12 numbers. Raises ValueError for anything that sample.c does not write."""
     rows = []
     for number, line in enumerate(text.splitlines(), 1):
-        try:
-            row = [float(word) for word in line.split()]
+        try:                                                   # float() also reads 1_000 and digits of other scripts
+            row = [float(word) for word in line.split()] if set(line) <= set(' 0123456789+-.e') else []
         except ValueError:
             row = []
         if len(row) != len(COLUMNS) or not all(map(math.isfinite, row)):
             raise ValueError(f'line {number}: expected {len(COLUMNS)} finite numbers')
         time, phase, held = row[0], row[1], row[11]
-        if time != int(time) or time <= (rows[-1][0] if rows else 0):
-            raise ValueError(f'line {number}: expected a later time in whole milliseconds')
+        if time != 10 * number:
+            raise ValueError(f'line {number}: expected the sample at {10 * number} ms')
         if phase not in (1, 2, 3, 4, 5):
             raise ValueError(f'line {number}: expected a phase from 1 to 5')
         if held not in (0, 1):
             raise ValueError(f'line {number}: expected 0 or 1 for held')
         rows.append(row)
-    if not rows:
-        raise ValueError('no samples')
+    if not rows or rows[-1][1] != 5:
+        raise ValueError('the pick has no end, which is phase 5')
     return rows
 
 

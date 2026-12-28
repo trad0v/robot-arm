@@ -35,7 +35,7 @@ def put_back():
     except (OSError, subprocess.TimeoutExpired) as error:
         answer = str(error)
     if answer != 'data: true':
-        raise SystemExit(f'Gazebo did not put the part back ({answer or "refused"}), so the arm stays where it is. '
+        raise SystemExit(f'Gazebo did not put the part back ({answer or "refused"}), so the pick does not begin. '
                          'This needs Gazebo 8.10 or newer, and the part in the world.')
 
 
@@ -64,45 +64,62 @@ def main():
     node = rclpy.create_node('arm_bench_replay')
     try:
         commands = [node.create_publisher(Float64, '/arm/gz/cmd/' + name, 1) for name in JOINTS]
-        clock = [None]
-        joints = set()
+        clock = {}                                             # the simulated time in the first message, and now
+        joints = {}
 
         def tick(msg):
-            clock[0] = msg.clock.sec + msg.clock.nanosec * 1e-9
+            clock['now'] = msg.clock.sec + msg.clock.nanosec * 1e-9
+            clock.setdefault('first', clock['now'])
+
+        def send(positions):
+            for pub, pos in zip(commands, positions):
+                pub.publish(Float64(data=pos))
+
+        def wait_for(ready, seconds, otherwise):
+            deadline = time.monotonic() + seconds
+            while not ready():
+                if time.monotonic() > deadline:
+                    raise SystemExit(otherwise)
+                rclpy.spin_once(node, timeout_sec=0.1)
 
         node.create_subscription(Clock, '/clock', tick, qos_profile_sensor_data)
         node.create_subscription(JointState, '/arm/gz/joint_states',
-                                 lambda msg: joints.update(msg.name), qos_profile_sensor_data)
-        deadline = time.monotonic() + (120 if args.autoplay else 20)
-        while clock[0] is None or not set(JOINTS) <= joints or any(not p.get_subscription_count() for p in commands):
-            if time.monotonic() > deadline:
-                raise SystemExit('No active bench. Start Gazebo and its bridge, and press Play.')
-            rclpy.spin_once(node, timeout_sec=0.1)
+                                 lambda msg: joints.update(zip(msg.name, msg.position)), qos_profile_sensor_data)
+        no_bench = 'No active bench. Start Gazebo and its bridge, and press Play.'
+        # The clock has to move, too: a paused Gazebo would pull the part out of the hand, and then nothing would happen.
+        wait_for(lambda: clock and clock['now'] != clock['first'] and set(JOINTS) <= set(joints)
+                 and all(pub.get_subscription_count() for pub in commands), 120 if args.autoplay else 20, no_bench)
+        # First the arm goes to its start, with the part if it holds one. After an interrupted replay, the hand may stand where the part belongs.
+        send(trace[0][1])
+        wait_for(lambda: all(abs(joints[name] - to) < 0.02 for name, to in zip(JOINTS[:4], trace[0][1])), 20,
+                 'The arm does not get to its start. Is another replay still running?')
         put_back()
         if args.autoplay:
             print('Bench connected. Starting the simulated pick in 3 seconds.', flush=True)
             ready = time.monotonic() + 3
             while time.monotonic() < ready:
                 rclpy.spin_once(node, timeout_sec=0.1)
-        start = clock[0]
-        prev = start
+        clock.clear()                                          # it is older than the call that put the part back
+        wait_for(lambda: clock, 20, no_bench)
+        start = prev = clock['now']
         last_update = time.monotonic()
         for when, positions in trace:
-            while (clock[0] - start) * args.speed < when:
+            while (clock['now'] - start) * args.speed < when:
                 rclpy.spin_once(node, timeout_sec=0.1)
-                if clock[0] < prev:
+                if clock['now'] < prev:
                     raise SystemExit('Simulation reset. Restart the replay.')
-                if clock[0] > prev:
-                    prev, last_update = clock[0], time.monotonic()
+                if clock['now'] > prev:
+                    prev, last_update = clock['now'], time.monotonic()
                 if time.monotonic() - last_update > 30:
                     raise SystemExit('Gazebo clock stopped.')
-            for pub, pos in zip(commands, positions):
-                pub.publish(Float64(data=pos))
+            send(positions)
         time.sleep(0.2)
         print('Trace sent. Check contact and lift in Gazebo.')
+    except KeyboardInterrupt:
+        raise SystemExit('Stopped. The arm stays where it is.')
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()                                   # after Ctrl-C, ROS has done that already
 
 
 if __name__ == '__main__':

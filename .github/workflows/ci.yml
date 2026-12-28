@@ -1,4 +1,4 @@
-# The three commands of AGENTS.md on every pull request, two picks in Gazebo, and the Bazel builds.
+# The three commands of AGENTS.md on every pull request, three picks in Gazebo, and the Bazel builds.
 name: CI
 on:
   push:
@@ -67,15 +67,18 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v7
       - name: Install Gazebo and its bridge to ROS 2
+        if: hashFiles('gazebo/arm.sdf') != ''                 # arm-os-plan.md leaves the simulators out
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge
-      - uses: actions/checkout@v7
-      - name: Two picks in a row
+      - name: Three picks in a row
+        if: hashFiles('gazebo/arm.sdf') != ''
         run: |
           cd gazebo
           source env.bash
+          python3 test_replay.py
           python3 test_lift.py
 
   bazel:                            # keeps the second build working, and with it the rule that arm/ knows nothing about ROS
