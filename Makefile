@@ -60,16 +60,19 @@ build/$(1)/%.elf: $(LD_$(1)) $(if $(LD_$(1)),boards/sections.ld)
 endef
 $(foreach v,$(VARIANTS),$(eval $(call variant,$(v))))
 
-port/zenoh_generic_config.h: port/make_config.py build/library
+port/zenoh_generic_config.h: port/make_config.py | build/library
 	python3 port/make_config.py $(Z)
 	@sed 's|.*|/* made from & */|' build/library >> $@
-# The marker of the library that build/ was made with: its commit and our patch. Every build compares it, also with the one in the
-# header above, and by content, because the date of a restored copy says nothing. Without the right marker make stops here. After a
-# new one, everything that uses the library is compiled again. Nobody notices changes that you make by hand in the library.
-# The + lets a dry run (make -n) look as well, or it would always announce a complete build.
+# This header and build/ belong to one library: its commit and our patch, as fetch.sh writes them into .patched. The last line of the
+# header names it, and so does build/library. If another library is there now, all that was made with the old one goes, before make
+# looks at any date: the date of a restored copy says nothing. Nobody notices changes that you make by hand in the library.
+$(shell bash third_party/fetch.sh --check > /dev/null && \
+  ! { cmp -s $(P)/.patched build/library && grep -qsFf build/library port/zenoh_generic_config.h; } && \
+  rm -rf build/library port/zenoh_generic_config.h build/frame_test $(VARIANTS:%=build/%))
+# Without the right library, every build that uses it stops here. The + lets a dry run (make -n) look as well.
 build/library: always
 	+@bash third_party/fetch.sh --check
-	+@mkdir -p build; cmp -s $(P)/.patched $@ && grep -qsFf $@ port/zenoh_generic_config.h || cp $(P)/.patched $@
+	@mkdir -p build; [ -e $@ ] || cp $(P)/.patched $@
 
 # no-sanitize=shift: zenoh-pico's own serial.c, used here as the reference, shifts a byte into the sign bit
 build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) port/zenoh_generic_config.h Makefile
@@ -96,18 +99,24 @@ check-topics: build/m3/stress.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/stress.txt 2>&1; echo "== topics under stress"; cat build/stress.txt; grep -q '^PASSED' build/stress.txt
 check: check-library
 .PHONY: check-library
-# In a copy of its own. The header is made once, not again after a new date, but again if it is from another library. Then a wrong marker
-# stops make, newer and older than everything.
+# In a copy of its own. The header is made once, and not again after a new date. If it is from another library, or another library is
+# there now, everything goes that was made before, even with a date ahead of the clock. Then an empty and a wrong marker stop make,
+# newer and older than everything.
 COPY := MAKEFLAGS= make -C build/copy port/zenoh_generic_config.h
 check-library: build/library
 	@echo "== a library that does not belong to this commit stops make, whatever its date is"
-	@rm -rf build/copy; mkdir -p build/copy/port build/copy/$(P); cp Makefile build/copy; cp port/make_config.py build/copy/port
-	@cp third_party/fetch.sh third_party/changes.patch build/copy/third_party; ln -s ../../../../$(P)/thirdparty build/copy/$(P)
+	@rm -rf build/copy; mkdir -p build/copy/port build/copy/$(P); cp Makefile build/copy; cp -p port/make_config.py build/copy/port
+	@cp third_party/fetch.sh third_party/changes.patch build/copy/third_party; ln -s "$(CURDIR)/$(P)/thirdparty" build/copy/$(P)
 	@cp $(P)/.patched build/copy/$(P); $(COPY) | grep -q make_config
 	@touch build/copy/$(P)/.patched; ! $(COPY) | grep make_config
-	@sed -i 's/made from ./made from another /' build/copy/port/zenoh_generic_config.h; $(COPY) | grep -q make_config
-	@echo "another commit" > build/copy/$(P)/.patched; for date in now 2001-01-01; do touch -d $$date build/copy/$(P)/.patched; \
-	  ! $(COPY) > build/copy.txt 2>&1 && grep 'not the version' build/copy.txt || exit 1; done
+	@for other in header library; do ( cd build/copy; \
+	  if [ $$other = header ]; then sed -i 's/made from ./made from another /' port/zenoh_generic_config.h; \
+	  else echo >> third_party/changes.patch; echo "$$(cut -d ' ' -f 1 $(P)/.patched) $$(sha256sum < third_party/changes.patch)" > $(P)/.patched; fi; \
+	  mkdir -p build/pc; touch -d '1 hour' build/pc/arm.elf port/zenoh_generic_config.h ); \
+	  $(COPY) | grep -q make_config && [ ! -e build/copy/build/pc ] || { echo "what another $$other has left is still there"; exit 1; }; done
+	@for marker in "" "another commit"; do for date in now 2001-01-01; do \
+	  printf "$$marker" > build/copy/$(P)/.patched; touch -d $$date build/copy/$(P)/.patched; \
+	  ! $(COPY) > build/copy.txt 2>&1 && grep -q 'not the version' build/copy.txt || { echo "make takes the marker '$$marker' of $$date"; exit 1; }; done; done
 check-types: port/zenoh_generic_config.h
 	@echo "== the F405 board file is not ready for a real board, and says so"
 	@$(CC_f405) -UEMULATED $(DEF) $(INC) -c boards/stm32f405/board.c -o /dev/null 2>&1 | grep -m1 -o 'Real board: add.*'
