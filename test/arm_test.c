@@ -875,7 +875,8 @@ int main(void) {
     sim_stolen = false;
     printf("     from %d resting poses: %d picks carried out, no part of the arm lower than %.2f mm in the approach, and never more than %.3f mm below where it lay\n",
            poses, carried_out, lowest * 1000.0f, sunk * 1000.0f);
-    check("from any resting pose: picks, never goes down first, and opens the fingers only when upright", carried_out == poses && sunk < 0.0001f && wide < 0.005f && leap < 0.12f);
+    check("from any resting pose, the pick is carried out. If not, raise R_MIN", carried_out == poses);
+    check("it never goes down first, and opens the fingers only when upright", sunk < 0.0001f && wide < 0.005f && leap < 0.12f);
     check("and the hand is raised at no more than 0.3 m/s * SPEED",      /* and 0.001 rad more in the step that ends the raise */
           fast > 0.0f && fast < 0.0030f * SPEED + 0.001f * (upper + fore + tool));
     /* At every step until the fingers open: something gets between them, or the force sensor fails. */
