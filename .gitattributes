@@ -1,0 +1,9 @@
+# The build, the scripts and the patches run on Linux, also from a Windows clone through WSL.
+# Without this, Git for Windows checks them out with CRLF line ends, and bash stops at the first line.
+* text=auto eol=lf
+
+# cmd.exe wants CRLF. This file is stored that way, so leave it alone.
+*.cmd -text
+
+*.sc binary
+*.png binary
