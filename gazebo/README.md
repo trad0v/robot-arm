@@ -15,7 +15,7 @@ On Windows, you can instead open `gazebo/Start-Windows.cmd`. It looks for a dist
 
 The first launch uses sudo to enable Ubuntu Universe and the official ROS package source and to install ROS 2 Jazzy Desktop, Gazebo, ros_gz, RViz and development tools. Review [install.sh](install.sh) for package details. Use a normal account with an internet connection and no other ROS environment active.
 
-After the bridge connects, one replay starts automatically. The orange arm grips a teal cylinder and lifts it by about 75 mm. Contact and slip depend on the simulated physics. Close Gazebo to stop. For a blank window try `bash setup.sh --software`. For manual control use `bash setup.sh --no-replay` and start the replay with `bash replay.sh` in a second terminal.
+After the bridge connects, one replay starts automatically. The orange arm grips a teal cylinder and lifts it by about 75 mm. Contact and slip depend on the simulated physics. Close Gazebo or the terminal to stop. For a blank window try `bash setup.sh --software`. For manual control use `bash setup.sh --no-replay` and start the replay with `bash replay.sh` in a second terminal.
 
 ## View the wrist sensors
 

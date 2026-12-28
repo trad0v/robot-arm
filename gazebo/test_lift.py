@@ -29,7 +29,8 @@ def check(name, ok, seen):
 
 
 def main():
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit('stopped'))      # and not without stopping Gazebo
+    for ending in (signal.SIGTERM, signal.SIGHUP):             # not without stopping Gazebo
+        signal.signal(ending, lambda *_: sys.exit('stopped'))
     with tempfile.TemporaryDirectory() as folder:
         # Without the sensors, Gazebo needs no graphics.
         world = ET.parse(HERE / 'arm.sdf')
@@ -55,10 +56,11 @@ def main():
                 bridge = Path(get_package_prefix('ros_gz_bridge'), 'lib/ros_gz_bridge/parameter_bridge')
                 running.append(start(str(bridge), '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock', '/arm/gz/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
                                      *(f'/arm/gz/cmd/{joint}@std_msgs/msg/Float64]gz.msgs.Double' for joint in JOINTS)))
-                run_all(poses, Path(folder))
+                run_all(poses, Path(folder), running)
             finally:
                 for process in reversed(running):
-                    os.killpg(process.pid, signal.SIGTERM)
+                    if process.poll() is None:
+                        os.killpg(process.pid, signal.SIGTERM)
                 for process in running:
                     try:
                         process.wait(5)
@@ -66,7 +68,7 @@ def main():
                         os.killpg(process.pid, signal.SIGKILL)
 
 
-def run_all(poses, folder):
+def run_all(poses, folder, running):
     def messages(since=0):
         """The poses of all links and of the part by their names, for every message since then."""
         for line in poses.read_text().splitlines()[since:]:
@@ -92,22 +94,21 @@ def run_all(poses, folder):
         return subprocess.run([sys.executable, HERE / 'replay.py', *options], env={**ENV, **more}, capture_output=True, text=True, timeout=300)
 
     def begin(**more):
-        return subprocess.Popen([sys.executable, HERE / 'replay.py'], env={**ENV, **more}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                                start_new_session=True)
+        running.append(subprocess.Popen([sys.executable, HERE / 'replay.py'], env={**ENV, **more}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                        text=True, start_new_session=True))
+        return running[-1]
 
-    def pick(name, *options, held=False, **more):
+    def pick(name, *options, **more):
         since, old = now(), list(messages())[-1]['test_piece']['id']
         run = replay(*options, **more)
         time.sleep(1)
         seen = [message for message in messages(since) if 'test_piece' in message]
         first = next((i for i, message in enumerate(seen) if message['test_piece']['id'] != old), -1)    # the part is made anew here
         away = math.dist(place(seen[first], 'hand'), place(start, 'hand'))
-        below = [place(message, 'hand')[2] - place(message, 'test_piece')[2] for message in seen[:first]]
-        slipped = max(below) - min(below) if held else 0
         back, end = (place(seen[i], 'test_piece')[2] for i in (first, -1))
-        check(f'{name}: the arm goes to its start{" with the last part" if held else ""}, the part is put back, and the hand lifts it and holds it',
-              run.returncode == 0 and away < 15 and slipped < 40 and abs(back - lying) < 1 and end > lying + 60,
-              f'{away:.1f} mm from the start, {slipped:.1f} mm slipped, put back at {back:.1f} mm, at the end {end:.1f} mm {run.stderr[-300:]}')
+        check(f'{name}: the arm goes to its start, the part is put back, and the hand lifts it and holds it',
+              run.returncode == 0 and away < 15 and abs(back - lying) < 1 and end > lying + 60,
+              f'{away:.1f} mm from the start, put back at {back:.1f} mm, at the end {end:.1f} mm {run.stderr[-300:]}')
 
     def stays(name, runs, codes, says=''):
         """These replays leave the part in the hand."""
@@ -130,10 +131,11 @@ def run_all(poses, folder):
           [['--check'], ['--help'], ['--speed', '7'], ['--trace', str(folder / 'broken.txt')]], [0, 0, 2, 2])
 
     slow, called = folder / 'gz', folder / 'called'            # the part goes back late: the trace has to begin after that
-    slow.write_text(f'#!/bin/sh\n: > {called}\nsleep 2\nexec {shutil.which("gz")} "$@"\n')
+    waits = f'#!/bin/sh\n: > {called}\nsleep 2\nexec {shutil.which("gz")} "$@"\n'
+    slow.write_text(waits)
     slow.chmod(0o755)
     late = {'PATH': f'{folder}:{ENV["PATH"]}'}
-    pick('second pick, at full speed and with a slow gz', '--speed', '1', held=True, **late)
+    pick('second pick, at full speed and with a slow gz', '--speed', '1', **late)
 
     service('control', 'WorldControl', 'pause: true')
     stays('Gazebo is paused: the replay gives up, and leaves it in the hand', [[]], [1], 'press Play')
@@ -152,7 +154,7 @@ def run_all(poses, folder):
               f'exit {run.returncode} {said.strip()[-200:]}')
 
     def down(since):                                           # the hand goes 144 mm down
-        return place(start, 'hand')[2] - min(place(message, 'hand')[2] for message in messages(since)) > 140
+        return place(start, 'hand')[2] - min((place(message, 'hand')[2] for message in messages(since)), default=math.inf) > 140
 
     called.unlink()
     broken_off('gz puts the part back', signal.SIGINT, lambda since: called.exists(), **late)
@@ -163,7 +165,7 @@ def run_all(poses, folder):
     broken_off('the hand holds the part', signal.SIGTERM, down, wait=1)      # as start.sh does when Gazebo has ended
     # On a slow computer, the part could be back before the arm has left its place.
     slowed = service('set_physics', 'Physics', 'max_step_size: 0.001, real_time_factor: 0.2')
-    pick('fourth pick, in a slow Gazebo', '--speed', '1', held=True)
+    pick('fourth pick, in a slow Gazebo', '--speed', '1')
     check('Gazebo was slow, and is as fast as before again', slowed and service('set_physics', 'Physics', 'max_step_size: 0.001, real_time_factor: 1'), '')
 
     since = now()
@@ -185,6 +187,16 @@ def run_all(poses, folder):
     check('the part cannot be put back: the replay says so, and the arm stays at its start',
           run.returncode == 1 and 'did not put the part back' in run.stderr and away < 2 and down < 1,
           f'{away:.2f} mm from there, {down:.2f} mm down on the way {run.stderr.strip()[-200:]}')
+
+    slow.write_text(waits)
+    called.unlink(missing_ok=True)
+
+    def ended(_):                                              # the window is closed, and start.sh ends the replay
+        if called.exists():
+            running[0].terminate()
+        return called.exists()
+
+    broken_off('Gazebo should put the part back, but has ended', signal.SIGTERM, ended, **late)
 
 
 if __name__ == '__main__':

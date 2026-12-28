@@ -18,24 +18,21 @@ for joint in yaw shoulder elbow wrist left right; do
 done
 if [[ "${1:-}" == --software ]]; then export LIBGL_ALWAYS_SOFTWARE=1; fi
 gz sdf -k "$world"
-# Start the world and the bridge as separate processes. Close Gazebo to exit. The bridge waits until Gazebo runs:
+# Start the world and the bridge as separate processes. Close Gazebo or the terminal to exit. The bridge waits until Gazebo runs:
 # if both start together, it can happen that some of the joints never get a command.
 bridge_bin="$(ros2 pkg prefix ros_gz_bridge)/lib/ros_gz_bridge/parameter_bridge"
 [[ -x "$bridge_bin" ]] || { echo "Install ros-jazzy-ros-gz-bridge"; exit 1; }
 (until timeout 3 gz topic -e -n 1 -t /world/bench/dynamic_pose/info > /dev/null 2>&1; do :; done; exec "$bridge_bin" "${args[@]}") &
-bridge=$!
 cleanup() {
-    if [[ -n "${sender:-}" ]]; then
-        kill -TERM "$sender" 2>/dev/null || true
-        wait "$sender" 2>/dev/null || true
-    fi
-    kill -TERM "$bridge" 2>/dev/null || true
-    wait "$bridge" 2>/dev/null || true
+    kill -TERM $(jobs -pr) 2>/dev/null || true                 # the bridge, the replay and Gazebo, as far as they still run
+    wait
 }
 trap cleanup EXIT
 if [[ "${AUTOPLAY:-0}" == 1 ]]; then
     echo "Waiting for Gazebo before running one simulated pick."
     /usr/bin/python3 replay.py --autoplay --trace "${ARM_TRACE:-pick.txt}" &
-    sender=$!
 fi
-gz sim -r "$world"
+# If the terminal is closed, this script may not get to its cleanup(), and Gazebo's launcher would end without its server. So the launcher
+# gets a session of its own, a SIGTERM as soon as this script has ended, and nothing to write to a terminal that may be gone.
+setsid setpriv --pdeathsig TERM gz sim -r "$world" > /dev/null &
+wait $!

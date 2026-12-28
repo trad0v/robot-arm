@@ -14,6 +14,7 @@ import pick_trace
 HERE = Path(__file__).resolve().parent
 JOINTS = ('yaw', 'shoulder', 'elbow', 'wrist', 'left', 'right')
 HOME = (0.3, 1.4, -1.7, -1.27)
+STOPPED = 'Stopped. The arm stays at its last target.'
 
 
 def samples(path):
@@ -27,7 +28,7 @@ def samples(path):
         yield row[0] / 1000.0, (*angles, jaw, jaw)
 
 
-def put_back():
+def put_back(stopped):
     """Make the part anew, in its place in arm.sdf. After a pick the hand still holds it, and the next replay would begin by dropping it.
     A part that is only moved keeps its speed: if it was falling, it would go through the table."""
     world = ET.parse(HERE / 'arm.sdf')
@@ -39,10 +40,13 @@ def put_back():
             answer = subprocess.run(['gz', 'service', '-s', f'/world/bench/{action}/blocking', '--timeout', '5000',
                                      '--reqtype', 'gz.msgs.' + kind, '--reptype', 'gz.msgs.Boolean', '--req', request],
                                     capture_output=True, text=True, timeout=30, start_new_session=True).stdout.strip()
+            if stopped and not answer:                         # Gazebo has ended, too: it will not answer the next call either
+                break
     except (OSError, subprocess.TimeoutExpired) as error:
         answer = str(error)
     if answer != 'data: true':
-        raise SystemExit(f'Gazebo did not put the part back ({answer or "refused"}), so the pick does not begin. This needs Gazebo 8.10 or newer.')
+        raise SystemExit(STOPPED if stopped else f'Gazebo did not put the part back ({answer or "refused"}), so the pick does not begin. '
+                         'Is another Gazebo still running? This needs version 8.10 or newer.')
 
 
 def main():
@@ -71,7 +75,8 @@ def main():
     # with a traceback, or in such a way that the next replay may not hear the bridge.
     stopped = []
     for ending in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(ending, lambda *_: stopped.append(True))
+        if (ending, signal.getsignal(ending)) != (signal.SIGHUP, signal.SIG_IGN):      # nohup ignores SIGHUP, and start.sh SIGINT
+            signal.signal(ending, lambda *_: stopped.append(True))
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from rclpy.signals import SignalHandlerOptions
@@ -96,7 +101,7 @@ def main():
         def spin():
             rclpy.spin_once(node, timeout_sec=0.1)
             if stopped:
-                raise SystemExit('Stopped. The arm stays where it is.')
+                raise SystemExit(STOPPED)
 
         def wait_for(ready, seconds, otherwise):
             deadline = time.monotonic() + seconds
@@ -116,7 +121,7 @@ def main():
         send(trace[0][1])
         wait_for(lambda: all(abs(joints[name] - to) < 0.02 for name, to in zip(JOINTS[:4], trace[0][1])), 20,
                  'The arm does not get to its start. Is something else moving it? If not, restart Gazebo.')
-        put_back()
+        put_back(stopped)
         if args.autoplay:
             print('Bench connected. Starting the simulated pick in 3 seconds.', flush=True)
             ready = time.monotonic() + 3

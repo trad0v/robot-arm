@@ -122,7 +122,7 @@ class PutBack(unittest.TestCase):
         with mock.patch.dict(os.environ, self.env):
             for there in ('data: true', 'data: false'):        # or has it been deleted?
                 self.answer('data: true', there)
-                replay.put_back()
+                replay.put_back([])
             calls = self.calls.read_text()
             self.assertLess(calls.index('/world/bench/remove/blocking'), calls.index('/world/bench/create/blocking'))
             self.assertIn('<pose>0.25 0.05 0.01755 0 0 0</pose>', calls)
@@ -130,12 +130,25 @@ class PutBack(unittest.TestCase):
             for text in ('', 'data: false', 'Service call timed out', 'data: true or not'):
                 self.answer(text)
                 with self.assertRaises(SystemExit) as stop:
-                    replay.put_back()
+                    replay.put_back([])
                 self.assertIn('did not put the part back', str(stop.exception))
+
+    def test_stopped(self):
+        """The part still goes back. But if Gazebo has ended, one call is enough, and its version is not to blame."""
+        with mock.patch.dict(os.environ, self.env):
+            self.answer('data: true')
+            replay.put_back([True])
+            self.assertIn('/create/', self.calls.read_text())
+            self.calls.unlink()
+            self.answer('', remove='')
+            with self.assertRaises(SystemExit) as stop:
+                replay.put_back([True])
+            self.assertEqual(str(stop.exception), replay.STOPPED)
+            self.assertNotIn('/create/', self.calls.read_text())
 
     def test_no_gazebo(self):
         with mock.patch.dict(os.environ, {'PATH': str(self.folder)}), self.assertRaises(SystemExit):
-            replay.put_back()
+            replay.put_back([])
 
 
 if __name__ == '__main__':
