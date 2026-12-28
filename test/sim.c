@@ -18,7 +18,7 @@ bool sim_hanging;                                                 /* the driver 
 unsigned sim_silence, sim_empty;                                  /* this many samples are missing, although the servos have power; are all zero */
 float sim_grip_speed = 1.0f;                                      /* the fingers move by at most this much per ms [m] */
 float sim_droop[4];                                               /* each joint settles this far below its command, as under gravity */
-float sim_slow = 1.0f;                                            /* the shoulder turns by at most this much per ms [rad] */
+float sim_slow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };                   /* each joint turns by at most this much per ms [rad] */
 unsigned sim_commands;                                            /* how many commands the servos were sent ... */
 float sim_gap, sim_step;                                          /* ... how far one was from its joint, and from the one before it, at most [rad] */
 float sim_grip_step;                                              /* ... and the same for the opening [m] */
@@ -38,7 +38,7 @@ static void move(void) {
     moved = true;
     for (int i = 0; i < 4 && !sim_jammed; i++) {
         float by = 0.05f * (last.q[i] - sim_droop[i] - pos.q[i]);
-        pos.q[i] += i == 1 ? fmaxf(-sim_slow, fminf(sim_slow, by)) : by;
+        pos.q[i] += fmaxf(-sim_slow[i], fminf(sim_slow[i], by));
     }
     vec3_t t = arm_fk(pos.q);
     bool near = at(t, sim_object.x, sim_object.y, sim_object.z, 0.015f), press = at(t, 0.20f, 0.12f, 0.06f, 0.001f);

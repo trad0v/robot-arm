@@ -232,7 +232,7 @@ static vec3_t towards_point(vec3_t from, vec3_t to, float step) {
 }
 
 /* The hand high, close to the base and pointing straight down. If the shoulder goes up first and comes down last, the arm gets
-   there from any pose without touching the table: tried from thousands of poses in which it could lie there, with 56 different arms. */
+   there from any pose without touching the table: tried from thousands of poses in which it could lie there, with 55 different arms. */
 static joints_t ready_pose(const joint_state_t *now) {
     return (joints_t){ .q = { fmaxf(0.1f - YAW_MAX, fminf(YAW_MAX - 0.1f, now->q[0])), 1.4f, -1.7f, 0.3f - HALF_PI }, .grip = now->grip };
 }
@@ -323,10 +323,8 @@ void pick_task(void) {
     if (raising) {
         const float *from = moving ? prior.pose.q : now.q;
         /* The shoulder goes up first, and comes down after the elbow. It carries the hand; the others could push it into the table if they
-           were faster. If the upper arm is upright already, only a hand in front of the base and not far above the ready pose needs the first. */
-        vec3_t hand = arm_fk(now.q);
-        bool in_front = hand.x * cosf(now.q[0]) + hand.y * sinf(now.q[0]) > 0.0f, near = hand.z < arm_fk(ready.q).z + 0.05f;
-        low = low && now.q[1] < start.q[1] + 0.2f && (now.q[1] < ready.q[1] - 0.1f || (in_front && near));
+           were faster. A shoulder that leans far back does not go further, because it may have a stop there. */
+        low = low && now.q[1] < fminf(start.q[1] + 0.2f, 2.0f);
         bool wait = from[1] > ready.q[1] && fabsf(now.q[2] - ready.q[2]) > 0.1f;
         memcpy(out.q, from, sizeof out.q);
         if (low) out.q[1] += RAISE_STEP;

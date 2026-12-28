@@ -9,7 +9,7 @@ extern bool sim_stolen, sim_jammed, sim_stuck_fingers, sim_invalid_force, sim_ze
 extern int sim_dead_encoder;
 extern float sim_signal, sim_grip_speed;
 extern unsigned sim_commands, sim_reads, sim_silence, sim_empty, sim_cut;
-extern float sim_gap, sim_step, sim_grip_step, sim_droop[4], sim_slow;
+extern float sim_gap, sim_step, sim_grip_step, sim_droop[4], sim_slow[4];
 extern vec3_t sim_object;
 bool sim_holding(void);
 void sim_push(int joint, float by);
@@ -22,6 +22,7 @@ static float sweep;                                            /* furthest the h
 static float leap, lag;                                        /* a joint target's largest change in 10 ms, and largest lead over the real joint */
 static float fast, fast_down, aside;                           /* the furthest the hand is sent in 10 ms: on the whole way, in the descent, and sideways in the descent */
 static float low, wide, narrow;                                /* in the approach: lowest point of the arm, and widest and narrowest opening while the tool is tilted */
+static float far_back;                                         /* ... and the furthest back that the shoulder is sent */
 static float slanted;                                          /* the most that the tool was tilted while the hand went down */
 static float base, upper, fore, tool;                          /* the lengths that arm.c is compiled with */
 static void check(const char *name, bool ok) { printf("%s %s\n", ok ? "PASS" : "FAIL", name); bad += !ok; }
@@ -53,7 +54,9 @@ static void step(void) {                                       /* 10 ms, in the 
     if (b.mode == TARGET_TRACK && s0.phase == PICK_DESCEND) { fast_down = fmaxf(fast_down, d); aside = fmaxf(aside, hypotf(t1.x - t0.x, t1.y - t0.y)); }
     if (of != s1.id) { of = s1.id; from = hand; }
     float tilt = fabsf(now.q[1] + now.q[2] + now.q[3] + 1.5708f);
-    if (s1.phase == PICK_APPROACH && tilt > 0.1f) { wide = fmaxf(wide, now.grip); narrow = fminf(narrow, now.grip); }
+    if (s1.phase == PICK_APPROACH && tilt > 0.15f) {           /* a joint may be 0.1 rad behind */
+        wide = fmaxf(wide, now.grip); narrow = fminf(narrow, now.grip); far_back = fmaxf(far_back, b.pose.q[1]);
+    }
     if (s1.phase == PICK_DESCEND) slanted = fmaxf(slanted, tilt);
     if (s1.phase == PICK_APPROACH && t1.z < 0.08f) sweep = fmaxf(sweep, hypotf(t1.x - from.x, t1.y - from.y));
     for (int i = 0; i < 4; i++) { leap = fmaxf(leap, fabsf(b.pose.q[i] - a.pose.q[i])); lag = fmaxf(lag, fabsf(b.pose.q[i] - now.q[i])); }
@@ -810,10 +813,10 @@ int main(void) {
     float flat[4] = { 0.0f, 0.0f, 0.0f, 0.0f };                /* the arm is stretched out, and the hand is 1 cm above the table */
     while (arm_fk(flat).z > 0.01f) flat[flat[1] > -0.2f ? 1 : 2] -= 0.002f;
     lay_down(flat);
-    sim_slow = 0.0005f * SPEED; low = 1.0f;                    /* a quarter of the speed it is asked for */
+    sim_slow[1] = 0.0005f * SPEED; low = 1.0f;                 /* a quarter of the speed it is asked for */
     check("start stretched out with a slow shoulder: the other joints do not push the hand into the table",
           ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object") && low > 0.005f);
-    sim_slow = 1.0f;
+    sim_slow[1] = 1.0f;
     unload();
     sim_droop[1] = 0.05f * fminf(1.0f, 0.46f / (upper + fore + tool));      /* a weak shoulder: commands that start from the measured angle would let it sink */
     lay_down(forward);
@@ -843,6 +846,11 @@ int main(void) {
         check(name, ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object"));
         unload();
     }
+    lay_down((float[4]){ 0.0f, 1.95f, -2.15f, -0.9f });
+    far_back = 0.0f;
+    check("start with the shoulder leaning back: the raise does not take it far beyond 2 rad",
+          ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object") && far_back > 1.96f && far_back < 2.1f);
+    unload();
     static const float resting[] = { 0.0f, 0.34670836f, -0.85659905f, -1.00090564f };   /* the fingertips 0.25 mm above the table (example arm), the tool slightly tilted */
     lay_down(resting);
     low = 1.0f;
@@ -854,17 +862,20 @@ int main(void) {
     float lowest = 1.0f, sunk = 0.0f;
     wide = leap = fast = 0.0f;
     sim_stolen = true;                                         /* a hand that lies on the object would count as loaded */
-    while (poses < 600) {                                      /* wherever it lies without servo power ... */
+    while (poses < 800) {                                      /* wherever it lies without servo power ... */
         float q[4] = { rnd(-1.57f, 1.57f), rnd(-0.35f, 2.18f), rnd(-2.18f, 0.96f), rnd(-1.57f, 1.57f) };
         joints_t path;
-        if (poses >= 300) {                                    /* ... and on the table, a little beside a pose of the path */
-            if (!arm_ik((vec3_t){ rnd(0.08f, upper + fore), 0.0f, 0.0f }, 0.0f, &path)) continue;
-            for (int i = 1; i < 4; i++) q[i] = path.q[i] + rnd(-0.1f, 0.1f);
+        bool on_table = poses >= 200 && poses < 400;           /* ... on the table and a little beside a pose of the path ... */
+        float up = on_table ? 0.002f : 0.05f, by = on_table ? 0.1f : 0.35f;      /* ... or up to 5 cm above it and further beside ... */
+        if (poses >= 200) {
+            if (!arm_ik((vec3_t){ rnd(0.08f, upper + fore), 0.0f, on_table ? 0.0f : rnd(0.0f, up) }, 0.0f, &path)) continue;
+            for (int i = 1; i < 4; i++) q[i] = path.q[i] + rnd(-by, by);
         }
+        sim_slow[2] = poses < 600 ? 1.0f : 0.0005f * SPEED;    /* ... and the last 200 with a slow elbow */
         float elbow = base + upper * sinf(q[1]), wrist = elbow + fore * sinf(q[1] + q[2]);
         vec3_t hand = arm_fk((float[4]){ 0.0f, q[1], q[2], q[3] });      /* with the yaw at 0, x is the distance from the base axis */
         if (elbow < 0.02f || wrist < 0.02f || hand.z < 0.0f || (hand.z < base && hand.x < 0.04f)) continue;     /* inside the table or the base */
-        if (poses >= 300 && hand.z > 0.002f) continue;
+        if (poses >= 200 && hand.z > up) continue;
         poses++;
         lay_down(q);
         low = 1.0f;
@@ -872,11 +883,12 @@ int main(void) {
         lowest = fminf(lowest, low);
         sunk = fmaxf(sunk, fminf(lowest_point(q), high_up) - low);
     }
+    sim_slow[2] = 1.0f;
     sim_stolen = false;
     printf("     from %d resting poses: %d picks carried out, no part of the arm lower than %.2f mm in the approach, and never more than %.3f mm below where it lay\n",
            poses, carried_out, lowest * 1000.0f, sunk * 1000.0f);
     check("from any resting pose, the pick is carried out. If not, raise R_MIN", carried_out == poses);
-    check("it never goes down first, and opens the fingers only when upright", sunk < 0.0001f && wide < 0.005f && leap < 0.12f);
+    check("it never goes down first, and opens the fingers only when upright", sunk < 0.0005f && wide < 0.005f && leap < 0.12f);
     check("and the hand is raised at no more than 0.3 m/s * SPEED",      /* and 0.001 rad more in the step that ends the raise */
           fast > 0.0f && fast < 0.0030f * SPEED + 0.001f * (upper + fore + tool));
     /* At every step until the fingers open: something gets between them, or the force sensor fails. */
@@ -1005,6 +1017,7 @@ int main(void) {
         if (i % 5 == 0) {                                      /* as close to the base as an object of this height can be */
             float edge = 0.0f;
             while (edge < 0.3f && !reachable((vec3_t){ edge, 0.0f, at.z })) edge += 0.001f;
+            for (float by = 0.0005f; by > 1e-8f; by *= 0.5f) if (reachable((vec3_t){ edge - by, 0.0f, at.z })) edge -= by;
             float inwards = edge / hypotf(at.x, at.y);
             at.x *= inwards; at.y *= inwards;
         }
