@@ -2,7 +2,7 @@
 #include <math.h>
 
 TOPIC_STORAGE(pick_cmd); TOPIC_STORAGE(pick_cancel); TOPIC_STORAGE(pick_status);
-TOPIC_STORAGE(joint_target); TOPIC_STORAGE(joint_state); TOPIC_STORAGE(joint_command);
+TOPIC_STORAGE(joint_target); TOPIC_STORAGE(joint_state); TOPIC_STORAGE(joint_command); TOPIC_STORAGE(grip_fault);
 
 /* ---- kinematics: yaw + 2-link + wrist, tool pointing straight down. The numbers of your own arm go into MY_ARM in the Makefile. ---- */
 #if !defined BASE_H && !defined L1 && !defined L2 && !defined TOOL     /* the example arm. For another one, give all four and SPEED */
@@ -62,6 +62,10 @@ static bool joints_known(const joint_state_t *now) {
     return isfinite(now->grip);
 }
 
+/* The simulator reports exactly zero when unloaded. A physical driver must
+   normalize calibrated no-contact readings and flag unavailable data, e.g. NaN. */
+static bool empty_hand(const joint_state_t *now) { return now->grip_force == 0.0f; }
+
 /* Stop in this pose. A jam, or someone who pushes the arm away, leaves the command far from the joints: drop it, so that the
    arm lets go. Closing fingers keep their command, because they may hold something, unless they have met. */
 static void hold(joints_t *cmd, const float q[4], float grip) {
@@ -80,6 +84,7 @@ void servo_task(void) {
     static uint32_t empty;                                     /* answers in a row since the hand was told to shut, and it feels nothing */
     static uint32_t stale;                                     /* targets up to this one are from before the last stop */
     static bool stop;                                          /* hold the next pose that can be trusted */
+    static uint32_t blocked;                                   /* a pick stopped by the empty-hand interlock: never resume that ID */
     static uint32_t cut;                                       /* servo power has failed: ms for which pick_task still has to hear of it */
     static bool limp;                                          /* ... and the servos have had no command since */
     static const joint_state_t unknown = { { NAN, NAN, NAN, NAN }, NAN, NAN };
@@ -88,6 +93,7 @@ void servo_task(void) {
     bool failed = wrong == WRONG_MS;                           /* for good: only a reset helps */
 
     bool fresh = joint_target_count() != stale && joint_target_read(&target);
+    if (fresh && target.pick_id && target.pick_id == blocked) fresh = false;
     if (fresh && target.mode == TARGET_HOLD) stop = true;      /* remember it: the sensors may be wrong right now, and a new goal may overwrite it */
     if (board_servo_power_lost()) { stop = limp = true; cut = TELL_MS; }              /* however briefly: the last command is void */
     if (cut) joint_state_publish(&unknown);                    /* ends the pick */
@@ -138,6 +144,19 @@ void servo_task(void) {
        closed hand feels nothing either, for as long as slow fingers need to close. */
     if (doubt) now.grip = opening = fmaxf(opening, towards(opening, cmd.grip - 3.0f * EMPTY_GRIP, GRIP_STEP));
     else if (!leap || empty > 5u * WRONG_MS) opening = now.grip;
+    /* Check the force in the task that actually sends the fingers their command, not just when pick_task plans one.
+       Even a single bad force sample stops this job; the slower task may still publish another target for it.
+       Also clamp the grip if an angle is wrong, before repeating the last command. A loaded hand must not relax. */
+    if (fresh && !cut && !stop && target.require_empty && target.pick_id && !empty_hand(&now)) {
+        blocked = target.pick_id;
+        grip_fault_publish(&blocked);
+        stop = true;
+        if (!doubt) {
+            float limit = now.grip;
+            if (isfinite(now.grip_force) && now.grip_force > 0.0f) limit = fmaxf(0.0f, limit - GRIP_STEP);
+            cmd.grip = fminf(cmd.grip, limit);
+        }
+    }
     if (failed || !possible) {
         /* Stand still: repeat the last command. After a power cut it is void, and then nothing is sent until a pose can be trusted:
            a guess would move a joint. Once an encoder has failed, that takes a reset. */
@@ -192,10 +211,6 @@ bool pick_plan(const char *object, vec3_t at, pick_cmd_t *job) {
     }
     return false;
 }
-
-/* The simulator reports exactly zero when unloaded. A physical driver must
-   normalize calibrated no-contact readings and flag unavailable data, e.g. NaN. */
-static bool empty_hand(const joint_state_t *now) { return now->grip_force == 0.0f; }
 
 bool pick_ready(void) {
     joint_state_t now;
@@ -275,7 +290,7 @@ void pick_task(void) {
     static joints_t start;                                     /* the pose in which the path begins */
     static float beside[4], rest;                              /* ... and the part of its distance from the path's pose that is left */
     static float bottom = -INFINITY;                           /* the approach never gets lower than this, unless something is wrong */
-    static bool opened;                                        /* the fingers have been told to open */
+    static bool opening_requested;                                        /* the fingers have been told to open */
     pick_cmd_t cmd;
     joint_state_t now;
     joints_t out;
@@ -288,7 +303,7 @@ void pick_task(void) {
 
     if (news && pick_cmd_read(&cmd) && cmd.id != job.id) {     /* new job */
         job = cmd;
-        moving = opened = false;
+        moving = opening_requested = false;
         st = (pick_status_t){ .id = job.id, .phase = PICK_APPROACH, .why = "" };
         since = 0;
         /* The path begins at the last command. A loaded arm hangs a little below that. If the path began there, it would sink by as
@@ -315,7 +330,13 @@ void pick_task(void) {
         stop_at(&now, &st, PICK_FAILED, "joint feedback lost");
         return;
     }
-    if (!opened && !empty_hand(&now)) {                        /* something may get between the fingers even while the arm is being raised */
+    uint32_t fault_id;
+    if (grip_fault_read(&fault_id) && fault_id == job.id) {
+        moving = false;                                       /* servo_task already holds, or will on its next trustworthy pose */
+        stop_at(&now, &st, PICK_FAILED, "gripper not empty or force unavailable");
+        return;
+    }
+    if (st.phase < PICK_GRIP && !empty_hand(&now)) {           /* also check before the first target is sent */
         stop_at(&now, &st, PICK_FAILED, "gripper not empty or force unavailable");
         return;
     }
@@ -366,8 +387,8 @@ void pick_task(void) {
            the hand is still empty. While it doubts a sensor, the last force is an old one. */
         if (rest > 0.0f && (high_enough(tip, goal.z) || fminf(tip.z, arm_fk(now.q).z) > arm_fk(start.q).z + CLEAR)) rest = fmaxf(0.0f, rest - 0.05f * SPEED);
         for (int i = 0; i < 4; i++) out.q[i] += rest * beside[i];
-        if (!opened && (rest > 0.0f || !news)) out.grip = ready.grip;
-        else opened = true;
+        if (!opening_requested && (rest > 0.0f || !news)) out.grip = ready.grip;
+        else opening_requested = true;
     }
 
     if (st.phase >= PICK_GRIP && !(now.grip_force >= 0.0f && isfinite(now.grip_force))) {
@@ -395,7 +416,8 @@ void pick_task(void) {
         stop_at(&now, &st, PICK_FAILED, st.why);
         return;
     }
-    joint_target_t target = { .pose = out, .mode = TARGET_TRACK };
+    joint_target_t target = { .pose = out, .mode = TARGET_TRACK, .pick_id = job.id,
+                              .require_empty = before < PICK_GRIP };
     joint_target_publish(&target);
     moving = true;
     st.progress = progress[st.phase];

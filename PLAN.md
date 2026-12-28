@@ -70,7 +70,7 @@ flowchart LR
   ros -->|"pick_cmd, pick_cancel"| pick
   pick -->|"pick_status"| ros
   pick -->|"joint_target"| servo
-  servo -->|"joint_state, joint_command"| pick
+  servo -->|"joint_state, joint_command, grip_fault"| pick
   servo <--> hw
 ```
 
@@ -123,7 +123,7 @@ if (battery_read(&b)) { /* false until the first publish */ }
 
 | Header | Offers | Notes |
 |---|---|---|
-| `arm/arm.h` | `pick_plan()`, `arm_ik()`, `arm_fk()`, the two tasks, six topics | Metres and radians, in the arm's base frame. `pick_plan()` turns an object name and a position into a job, or returns false if it cannot be done |
+| `arm/arm.h` | `pick_plan()`, `arm_ik()`, `arm_fk()`, the two tasks, seven topics | Metres and radians, in the arm's base frame. `pick_plan()` turns an object name and a position into a job, or returns false if it cannot be done |
 | `ros/pick_action.h` | `pick_action_start()`, `pick_action_spin()` | Background only. When spin returns false the link is lost: call start again |
 | `boards/board.h` | serial port, random numbers, log text, stop | Every board file implements it |
 | `port/port.h` | memory pool, received bytes | The board's receive interrupt calls `port_rx_byte()` |
@@ -138,7 +138,7 @@ void board_servo_write(const joints_t *cmd); /* tracking is rate limited, HOLD r
 
 The driver remembers a loss of servo power until `board_servo_power_lost()` has told it, and sends no command in between. A missing reply does not tell that, and a short cut fits between two replies.
 
-`grip_force` is in newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise, also while the arm moves: with any other value the arm refuses goals and ends a pick until the fingers open, and above 0 it closes the hand after a reset. NaN means unknown, and the arm does not start before the force has been valid for 20 ms. Without a sensor, return 0.
+`grip_force` is in newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise, also while the arm moves: with any other value the arm refuses goals and ends a pick before intentional closing, and above 0 it closes the hand after a reset. NaN means unknown, and the arm does not start before the force has been valid for 20 ms. Without a sensor, return 0.
 
 `servo_task` does not trust every answer:
 
@@ -180,7 +180,7 @@ float32 progress               # 0..1
 |---|---|
 | Busy, joints unknown, missing or loaded hand sample, unknown preset, z below zero, nonfinite or unreachable point | Goal rejected at once |
 | Picked | `SUCCEEDED`, "holding object" |
-| Something gets into the hand before the fingers open, or the grip force is unknown then | `ABORTED`, "gripper not empty or force unavailable". The arm stops, and the hand does not open |
+| Something gets into the hand before the first closing target, or the grip force is unknown then | `ABORTED`, "gripper not empty or force unavailable". The servo task stops the arm and prevents further opening on the first such sample; the failure stays latched for this pick, even if the force recovers before the pick task runs |
 | Invalid grip force during grip or lift | `ABORTED`, "invalid grip force" |
 | Nothing there | `ABORTED`, "gripper closed on nothing" |
 | Object lost while lifting | `ABORTED`, "object slipped" |

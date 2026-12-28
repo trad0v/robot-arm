@@ -1079,6 +1079,57 @@ int main(void) {
     check("something gets into the hand while the arm rises, or the force is unavailable: stops there, and the fingers do not open", stops > 100 && wrong == 0 && still);
     check("from a tilted pose, they open only when the hand is upright and 1 cm higher", clear && openings == 5);
     check("from the table, a slightly tilted hand first goes up by 1 cm as it is, and then straightens up", as_it_is);
+    /* The first opening command has only been published, not applied. Test at that precise boundary,
+       mid-ramp after the commanded aperture exceeds the object's width, and after DESCEND hands off to GRIP.
+       A force fault that lasts only one servo tick must still abort the pick. */
+    for (int when = 0; when < 3; when++) for (int loaded = 0; loaded < 2; loaded++) {
+        unload();
+        lay_down_open(home.q, 0.010f);
+        pick_cmd_t job;
+        pick_plan("bolt", bolt, &job);
+        job.id = ++id;
+        pick_cmd_publish(&job);
+        joint_target_t sent;
+        pick_status_t st;
+        joints_t prior, stopped, later;
+        bool reached = false;
+        for (int i = 0; i < (int)(1500 / SPEED); i++) {
+            /* No extra board reads: exercise the actual scheduling order. */
+            for (int j = 0; j < 10; j++) servo_task();
+            pick_task();
+            pick_status_read(&st);
+            joint_target_read(&sent);
+            joint_command_read(&prior);
+            if (st.id != job.id) continue;
+            if (st.phase >= PICK_DONE) break;
+            if (sent.mode != TARGET_TRACK || sent.pose.grip < 0.011f) continue;
+            if ((when == 0 && prior.grip < 0.011f) ||
+                (when == 1 && prior.grip > 0.031f && st.phase == PICK_APPROACH) ||
+                (when == 2 && st.phase == PICK_GRIP)) { reached = true; break; }
+        }
+        if (loaded) sim_load();
+        else sim_invalid_force = true;
+        servo_task();                                         /* pick_task has not run yet */
+        joint_command_read(&stopped);
+        sim_invalid_force = false;                            /* transient, invisible to the slower task unless latched */
+        /* A preempted pick_task could still publish a closing target for the same job. It must not undo the stop. */
+        sent.require_empty = false;
+        sent.pose.grip = 0.0f;
+        joint_target_publish(&sent);
+        servo_task();
+        joint_command_read(&later);
+        bool no_resume = later.grip == stopped.grip && !memcmp(later.q, stopped.q, sizeof later.q);
+        for (int i = 0; i < 60; i++) step();
+        joint_command_read(&later);
+        pick_status_read(&st);
+        bool still = later.grip == stopped.grip && !memcmp(later.q, stopped.q, sizeof later.q);
+        char name[128];
+        snprintf(name, sizeof name, "%s %s: next servo tick stops opening, pick aborts and stays stopped",
+                 loaded ? "load" : "one invalid force sample", when == 0 ? "at opening publication" : when == 1 ? "mid-opening" : "before first closing target");
+        check(name, reached && stopped.grip <= prior.grip && no_resume && still && st.id == job.id &&
+              ended(st, PICK_FAILED, "gripper not empty or force unavailable") && (!loaded || sim_holding()));
+        unload();
+    }
     lay_down(forward);                                         /* it would have to be raised first */
     board_servo_read(&before);
     bool too_high = ended(pick("cup", high, NOTHING, 0), PICK_FAILED, "path leaves the workspace");
