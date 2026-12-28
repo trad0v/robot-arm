@@ -70,6 +70,7 @@ void servo_task(void) {
     static uint32_t stale;                                     /* targets up to this one are from before the last stop */
     static bool stop;                                          /* hold the next pose that can be trusted */
     static uint32_t cut;                                       /* servo power has failed: ms for which pick_task still has to hear of it */
+    static bool limp;                                          /* ... and the servos have had no command since */
     static const joint_state_t unknown = { { NAN, NAN, NAN, NAN }, NAN, NAN };
     joint_state_t now;
     joint_target_t target;
@@ -77,7 +78,7 @@ void servo_task(void) {
 
     bool fresh = joint_target_count() != stale && joint_target_read(&target);
     if (fresh && target.mode == TARGET_HOLD) stop = true;      /* remember it: the sensors may be wrong right now, and a new goal may overwrite it */
-    if (board_servo_power_lost()) { stop = true; cut = SILENT_MS; }                   /* however briefly: the last command is void */
+    if (board_servo_power_lost()) { stop = limp = true; cut = SILENT_MS; }            /* however briefly: the last command is void */
     if (cut) joint_state_publish(&unknown);                    /* ends the pick */
     if (!board_servo_read(&now) || !joints_known(&now) || !(started || isfinite(now.grip_force))) {
         /* Send nothing: servos that get their power back would leap to it. At power-up, wait for the force as well: the hand may
@@ -87,17 +88,18 @@ void servo_task(void) {
         if (off) joint_state_publish(&unknown);                /* until then, readers keep the last good sample */
         return;
     }
-    /* With power, a joint is on the way from its last angle to its command, and no further than it can have turned by now. */
-    float turn = TURN * (float)(wrong + 1u);
+    /* With power, a joint is on the way from its last angle to its command. After a short power cut, somebody may have pushed it
+       away from there. In both cases it is no further than it can have turned since the last answer, and since the last possible pose. */
+    float since = TURN * (float)(silent + 1u), turn = since + TURN * (float)wrong, play = limp && !off ? JUMP + since : JUMP;
     bool here[4], possible = true;
     for (int i = 0; i < 4; i++) {
         float to = off ? seen[i] : cmd.q[i];
-        here[i] = now.q[i] > fminf(seen[i], to) - JUMP && now.q[i] < fmaxf(seen[i], to) + JUMP && fabsf(now.q[i] - seen[i]) < JUMP + turn;
+        here[i] = now.q[i] > fminf(seen[i], to) - play && now.q[i] < fmaxf(seen[i], to) + play && fabsf(now.q[i] - seen[i]) < JUMP + turn;
         possible = possible && here[i];
     }
     for (int i = 0; i < 4; i++) {                              /* follow no faster than a joint can turn: an angle that runs away from there is wrong, too */
         if (off) seen[i] = now.q[i];
-        else if (here[i]) seen[i] = towards(seen[i], now.q[i], possible ? turn : TURN);
+        else if (here[i]) seen[i] = towards(seen[i], now.q[i], possible ? turn : since);
     }
     silent = 0;
     /* Fingers do not leap shut. An opening that says so may be wrong, and believing it closes an open hand. So it has to last.
@@ -126,18 +128,23 @@ void servo_task(void) {
     if (doubt) now.grip = opening = fmaxf(opening, towards(opening, cmd.grip - 3.0f * EMPTY_GRIP, GRIP_STEP));
     else if (!leap || empty > 5u * WRONG_MS) opening = now.grip;
     if (failed || !possible) {
-        /* Stand still: repeat the last command. After a power cut there is none until a pose can be trusted. */
+        /* Stand still: repeat the last command. If it is void after a power cut, do not let the arm fall until the angle is right
+           again: hold the others where they are, and this joint at its last angle. Any angle may be wrong: turn no joint further than MAX_AHEAD. */
         if (failed) joint_state_publish(&unknown);
-        else if (++wrong == WRONG_MS)                          /* the other angles and the opening may be wrong, too: turn no further than this, and leave the fingers */
+        else if (limp) {
+            for (int i = 0; i < 4; i++) if (!here[i]) now.q[i] = towards(cmd.q[i], seen[i], MAX_AHEAD);
+            hold(&cmd, now.q, now.grip);
+            limp = false;
+        } else if (++wrong == WRONG_MS)                        /* the opening may be wrong, too: leave the fingers */
             for (int i = 0; i < 4; i++) cmd.q[i] = towards(cmd.q[i], seen[i], MAX_AHEAD);
-        if (!(cut && stop)) board_servo_write(&cmd);
+        if (!limp) board_servo_write(&cmd);                    /* no servo power, and an encoder has failed: nothing until a reset */
         return;
     }
     wrong = 0;
     if (!cut) joint_state_publish(&now);
     if (stop) {                                                /* once: a loaded arm hangs a little below its command, and would sink each time */
         hold(&cmd, now.q, now.grip);
-        stop = false;
+        stop = limp = false;
         stale = joint_target_count();
     } else if (cut) {                                          /* pick_task may send one more target before it hears of the power cut */
         cut--;
