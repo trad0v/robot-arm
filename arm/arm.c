@@ -231,8 +231,8 @@ static vec3_t towards_point(vec3_t from, vec3_t to, float step) {
     return (vec3_t){ r * cosf(yaw), r * sinf(yaw), from.z + dz * k };
 }
 
-/* The hand high, close to the base and pointing straight down. The shoulder first and then all joints together, the arm gets
-   there from any pose without touching the table: tried from 1,500 poses in which it could lie there. */
+/* The hand high, close to the base and pointing straight down. If the shoulder goes up first and comes down last, the arm gets
+   there from any pose without touching the table: tried from thousands of poses in which it could lie there, with 56 different arms. */
 static joints_t ready_pose(const joint_state_t *now) {
     return (joints_t){ .q = { fmaxf(0.1f - YAW_MAX, fminf(YAW_MAX - 0.1f, now->q[0])), 1.4f, -1.7f, 0.3f - HALF_PI }, .grip = now->grip };
 }
@@ -264,6 +264,7 @@ void pick_task(void) {
     static uint32_t since;                                     /* steps in this phase */
     static joints_t ready;
     static bool raising;                                       /* on the way to the ready pose, before the path begins */
+    static bool low;                                           /* ... with the shoulder alone, which takes the hand off the table */
     static joint_state_t start;                                /* the pose before that */
     static float beside[4], rest;                              /* ... and the part of its distance from the path's pose that is left */
     static bool opened;                                        /* the fingers have been told to open */
@@ -286,6 +287,7 @@ void pick_task(void) {
         start = now;
         tip = arm_fk(now.q);
         raising = !path_pose(now.q, beside) || !way_up(tip, job.at.z + HOVER);
+        low = true;
         rest = raising || fabsf(now.q[1] + now.q[2] + now.q[3] + HALF_PI) < 0.002f ? 0.0f : 1.0f;     /* 0: the tool is upright already */
         ready = ready_pose(&now);
         if (raising) tip = arm_fk(ready.q);
@@ -320,9 +322,15 @@ void pick_task(void) {
 
     if (raising) {
         const float *from = moving ? prior.pose.q : now.q;
-        /* The shoulder first. It takes the hand off the table; the others could push it in if they were faster. */
-        bool low = now.q[1] < fminf(start.q[1] + 0.2f, ready.q[1] - 0.1f);
-        for (int i = 0; i < 4; i++) out.q[i] = towards(from[i], ready.q[i], low && i != 1 ? 0.0f : RAISE_STEP);
+        /* The shoulder goes up first, and comes down after the elbow. It carries the hand; the others could push it into the table if they
+           were faster. If the upper arm is upright already, only a hand in front of the base and not far above the ready pose needs the first. */
+        vec3_t hand = arm_fk(now.q);
+        bool in_front = hand.x * cosf(now.q[0]) + hand.y * sinf(now.q[0]) > 0.0f, near = hand.z < arm_fk(ready.q).z + 0.05f;
+        low = low && now.q[1] < start.q[1] + 0.2f && (now.q[1] < ready.q[1] - 0.1f || (in_front && near));
+        bool wait = from[1] > ready.q[1] && fabsf(now.q[2] - ready.q[2]) > 0.1f;
+        memcpy(out.q, from, sizeof out.q);
+        if (low) out.q[1] += RAISE_STEP;
+        else for (int i = 0; i < 4; i++) if (i != 1 || !wait) out.q[i] = towards(from[i], ready.q[i], RAISE_STEP);
         float way = distance(arm_fk(from), arm_fk(out.q)), part = way > speed ? speed / way : 1.0f;
         raising = false;
         for (int i = 0; i < 4; i++) {

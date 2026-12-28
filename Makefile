@@ -118,13 +118,15 @@ check-speed-m3: build/m3/speed.elf
 check-speed-m4f: build/m4f/speed.elf
 	@$(QEMU) -M mps2-an386 -kernel $< > build/speed_m4f.txt 2>&1; echo "== Cortex-M4F"; cat build/speed_m4f.txt; grep -q pick_task build/speed_m4f.txt
 # the same for your own arm. Until you give its numbers: the lengths of the CAD, at half the speed
-TEST_ARM := $(or $(MY_ARM),-DBASE_H=0.224f -DL1=0.135f -DL2=0.130f -DTOOL=0.109f -DSPEED=0.5f)
-check: check-my-arm
-.PHONY: check-my-arm
-check-my-arm: check-arm
+check-my-arm: TEST_ARM := $(or $(MY_ARM),-DBASE_H=0.224f -DL1=0.135f -DL2=0.130f -DTOOL=0.109f -DSPEED=0.5f)
+# and for one with a long hand and a low base. When it lies on the table, its upper arm can stand upright
+check-long-hand: TEST_ARM := -DBASE_H=0.105f -DL1=0.158f -DL2=0.150f -DTOOL=0.170f -DSPEED=1.0f
+check: check-my-arm check-long-hand
+.PHONY: check-my-arm check-long-hand
+check-my-arm check-long-hand: check-arm
 	@mkdir -p build
-	@$(CC_pc) $(STRICT) $(DEF) -Icore -Iarm $(TEST_ARM) test/arm_test.c test/sim.c arm/arm.c -lm -o build/my_arm_test
-	@echo "== the same with $(TEST_ARM)"; build/my_arm_test
+	@$(CC_pc) $(STRICT) $(DEF) -Icore -Iarm $(TEST_ARM) test/arm_test.c test/sim.c arm/arm.c -lm -o build/$@
+	@echo "== the same with $(TEST_ARM)"; build/$@
 
 # ---- tests with ROS 2 ----
 acceptance: $(VARIANTS:%=accept-%)

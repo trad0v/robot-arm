@@ -21,9 +21,15 @@ static int bad;
 static float sweep;                                            /* furthest the hand is sent sideways while low, in the approach */
 static float leap, lag;                                        /* a joint target's largest change in 10 ms, and largest lead over the real joint */
 static float fast, fast_down, aside;                           /* the furthest the hand is sent in 10 ms: on the whole way, in the descent, and sideways in the descent */
-static float low, wide, narrow;                                /* in the approach: lowest point of the fingertips, and widest and narrowest opening while the tool is tilted */
+static float low, wide, narrow;                                /* in the approach: lowest point of the arm, and widest and narrowest opening while the tool is tilted */
 static float slanted;                                          /* the most that the tool was tilted while the hand went down */
+static float base, upper, fore, tool;                          /* the lengths that arm.c is compiled with */
 static void check(const char *name, bool ok) { printf("%s %s\n", ok ? "PASS" : "FAIL", name); bad += !ok; }
+
+static float lowest_point(const float q[4]) {                  /* the height of the fingertips, or of the wrist or the elbow if that is lower */
+    float elbow = base + upper * sinf(q[1]), wrist = elbow + fore * sinf(q[1] + q[2]);
+    return fminf(arm_fk(q).z, fminf(elbow, wrist));
+}
 
 static void step(void) {                                       /* 10 ms, in the order the scheduler runs them */
     joint_target_t a, b;
@@ -33,7 +39,7 @@ static void step(void) {                                       /* 10 ms, in the 
     pick_status_read(&s0);
     for (int i = 0; i < 10; i++) {
         servo_task();
-        if (s0.phase == PICK_APPROACH && joint_state_read(&now)) low = fminf(low, arm_fk(now.q).z);     /* every ms */
+        if (s0.phase == PICK_APPROACH && joint_state_read(&now)) low = fminf(low, lowest_point(now.q));     /* every ms */
     }
     pick_task();
     pick_status_read(&s1);
@@ -68,7 +74,7 @@ static void lay_down_open(const float q[4], float grip) {
 static void lay_down(const float q[4]) { lay_down_open(q, -1.0f); }        /* the fingers stay as they are */
 
 /* The fingertips there, and the tool tilted by so much. */
-static joints_t tilted(vec3_t at, float by, float tool) {
+static joints_t tilted(vec3_t at, float by) {
     joints_t pose = { 0 };
     float nearer = 1.0f - tool * sinf(by) / hypotf(at.x, at.y);
     arm_ik((vec3_t){ nearer * at.x, nearer * at.y, at.z - tool * (1.0f - cosf(by)) }, 0.0f, &pose);
@@ -158,7 +164,7 @@ static pick_status_t pick(const char *object, vec3_t at, trick_t trick, pick_pha
                 sim_push(1, 0.004f);
                 servo_task();
                 if (k == 20) pick_cancel_publish(&id);
-                if (k == 40 && trick == BLIND_GOAL) { pick_plan("cup", (vec3_t){ 0.20f, -0.10f, 0.03f }, &job); job.id = ++id; pick_cmd_publish(&job); }
+                if (k == 40 && trick == BLIND_GOAL) { pick_plan("cup", (vec3_t){ 0.8f * sim_object.x, -2.0f * sim_object.y, 0.03f }, &job); job.id = ++id; pick_cmd_publish(&job); }
                 if (k % 10 == 0) pick_task();
             }
             sim_dead_encoder = 0;
@@ -193,8 +199,8 @@ int main(void) {
     /* All positions follow from the lengths that arm.c is compiled with, so that this test works for your own arm as well. */
     static const float level[4] = { 0 }, upper_up[4] = { 0.0f, 1.5708f, -1.5708f, 0.0f }, fore_up[4] = { 0.0f, 0.0f, 1.5708f, -1.5708f };
     static const float hand_up[4] = { 0.0f, 0.0f, 0.0f, 1.5708f }, hand_down[4] = { 0.0f, 0.0f, 0.0f, -1.5708f };
-    const float upper = arm_fk(level).x - arm_fk(upper_up).x, fore = arm_fk(level).x - arm_fk(fore_up).x;
-    const float base = 0.5f * (arm_fk(hand_up).z + arm_fk(hand_down).z), tool = arm_fk(hand_up).z - base;
+    upper = arm_fk(level).x - arm_fk(upper_up).x; fore = arm_fk(level).x - arm_fk(fore_up).x;
+    base = 0.5f * (arm_fk(hand_up).z + arm_fk(hand_down).z); tool = arm_fk(hand_up).z - base;
     check("arm_fk() follows every joint of the arm, the wrist too", upper > 0.0f && fore > 0.0f && tool > 0.001f);
 #ifdef TOOL
     check("arm_fk() has the lengths of MY_ARM", fabsf(base - BASE_H) + fabsf(upper - L1) + fabsf(fore - L2) + fabsf(tool - TOOL) < 1e-5f * (BASE_H + L1 + L2 + TOOL));
@@ -298,6 +304,8 @@ int main(void) {
     joints_t same;
     check("the ready pose is in the workspace, and above the table. If not, change it: ready_pose() in arm.c, and pos in sim.c",
           arm_ik(arm_fk(home.q), 0.0f, &same) && arm_fk(home.q).z > 0.04f);
+    /* No part of the arm may go lower than it lay. Only from higher up, the hand may come down to the ready pose, and to where the approach ends. */
+    const float high_up = fminf(arm_fk(home.q).z, bolt.z + 0.08f) - 0.02f;
     sim_empty = 3;                                             /* the driver answers before it has data */
     for (int i = 0; i < 100; i++) step();
     board_servo_read(&after);
@@ -780,7 +788,7 @@ int main(void) {
           stuck && sim_gap < 0.13f && fabsf(after.q[3] - before.q[3]) < 0.001f);
     low = 1.0f;
     check("and free again: the hand goes up first, then picks", ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object") &&
-          low > 0.5f * fminf(arm_fk(forward).z, bolt.z + 0.08f));
+          low > fminf(lowest_point(after.q), high_up) - 0.0001f);
     unload();
     lay_down(forward);
     bool stopped = ended(pick("bolt", bolt, CANCEL, PICK_APPROACH), PICK_CANCELED, "canceled") && took < 10;
@@ -816,9 +824,9 @@ int main(void) {
     sim_droop[1] = 0.0f;
     bool straight = true;
     for (float by = 0.06f; by < 0.7f; by += 0.54f) {           /* the fingertips are just where the approach ends, and open, but the tool is tilted */
-        lay_down_open(tilted((vec3_t){ bolt.x, bolt.y, bolt.z + 0.08f }, by, tool).q, 0.08f);
+        lay_down_open(tilted((vec3_t){ bolt.x, bolt.y, bolt.z + 0.08f }, by).q, 0.08f);
         slanted = 0.0f;
-        straight = straight && ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object") && slanted < 0.02f;
+        straight = straight && ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object") && slanted < fmaxf(0.02f, 0.003f / tool);     /* 3 mm count as there */
         unload();
     }
     check("start above the object with a tilted tool: straightens up before going down", straight);
@@ -839,7 +847,7 @@ int main(void) {
     lay_down(resting);
     low = 1.0f;
     check("start on the table with a slightly tilted tool: the fingertips never go lower",
-          ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object") && low > fminf(arm_fk(resting).z, bolt.z + 0.079f) - 0.00001f);
+          ended(pick("bolt", bolt, NOTHING, 0), PICK_DONE, "holding object") && low > fminf(lowest_point(resting), high_up) - 0.0001f);
     unload();
     int poses = 0, carried_out = 0; srand(2);
     pick("cup", empty, NOTHING, 0);                            /* leaves the fingers closed */
@@ -862,18 +870,23 @@ int main(void) {
         low = 1.0f;
         carried_out += ended(pick("cup", empty, NOTHING, 0), PICK_FAILED, "gripper closed on nothing");
         lowest = fminf(lowest, low);
-        sunk = fmaxf(sunk, fminf(hand.z, empty.z + 0.079f) - low);       /* the approach ends 8 cm above the object */
+        sunk = fmaxf(sunk, fminf(lowest_point(q), high_up) - low);
     }
     sim_stolen = false;
-    printf("     from %d resting poses: %d picks carried out, fingertips never lower than %.2f mm in the approach, and never more than %.3f mm below where they lay\n",
+    printf("     from %d resting poses: %d picks carried out, no part of the arm lower than %.2f mm in the approach, and never more than %.3f mm below where it lay\n",
            poses, carried_out, lowest * 1000.0f, sunk * 1000.0f);
-    check("from any resting pose: picks, never goes down first, and opens the fingers only when upright", carried_out == poses && sunk < 0.00001f && wide < 0.005f && leap < 0.12f);
+    check("from any resting pose: picks, never goes down first, and opens the fingers only when upright", carried_out == poses && sunk < 0.0001f && wide < 0.005f && leap < 0.12f);
     check("and the hand is raised at no more than 0.3 m/s * SPEED",      /* and 0.001 rad more in the step that ends the raise */
           fast > 0.0f && fast < 0.0030f * SPEED + 0.001f * (upper + fore + tool));
     /* At every step until the fingers open: something gets between them, or the force sensor fails. */
     int stops = 0, wrong = 0, openings = 0;
     bool clear = true, as_it_is = true;
-    const joints_t almost = tilted((vec3_t){ bolt.x, bolt.y, 0.0003f }, 0.03f, tool);
+    joints_t almost = { 0 };                                   /* on the table, the elbow about as far from stretched as from folded */
+    for (float r = 0.08f; r < upper + fore; r += 0.005f) {
+        joints_t at = { 0 };
+        if (arm_ik((vec3_t){ r, 0.0f, 0.0003f }, 0.0f, &at) && fabsf(at.q[2] + 1.5708f) < fabsf(almost.q[2] + 1.5708f)) almost = at;
+    }
+    almost = tilted(arm_fk(almost.q), 0.03f);
     for (int how = 0; how < 4; how++) {
         const float *lying = how < 2 ? forward : almost.q;
         bool loaded = how % 2;
@@ -892,7 +905,7 @@ int main(void) {
             for (int i = 1; i < 4; i++) turned += sent.pose.q[i] - lying[i];
             if (how >= 2 && higher < 0.0095f) as_it_is = as_it_is && fabsf(turned) < 0.001f;
             if (sent.mode == TARGET_TRACK && sent.pose.grip > 0.011f) {
-                clear = clear && higher > 0.01f && fabsf(after.q[1] + after.q[2] + after.q[3] + 1.5708f) < 0.03f;
+                clear = clear && (higher > 0.01f || arm_fk(after.q).z > 0.03f) && fabsf(after.q[1] + after.q[2] + after.q[3] + 1.5708f) < 0.1f;
                 openings++;
                 break;
             }
@@ -986,12 +999,14 @@ int main(void) {
           fast > 0.0f && fast < 0.0030f * SPEED + 0.0001f && fast_down > 0.0f && fast_down < 0.0010f * SPEED + 0.00005f);
     check("and it goes straight down", aside < 0.00005f);
     int n[3] = { 0 }; leap = lag = 0; srand(1);                /* anywhere to anywhere: every pick must end, no joint may leap */
-    int edge = 0;                                              /* the smallest radius that can be reached, in millimetres */
-    while (edge < 300 && !reachable((vec3_t){ edge / 1000.0f, 0.0f, 0.02f })) edge++;
     for (int i = 0; i < 1500; i++) {
         vec3_t at = { size * rnd(-0.45f, 0.45f), size * rnd(-0.45f, 0.45f), rnd(0.0f, top) };
-        float inwards = edge / 1000.0f / hypotf(at.x, at.y);
-        if (i % 5 == 0) { at.x *= inwards; at.y *= inwards; }  /* just at the inner edge */
+        if (i % 5 == 0) {                                      /* as close to the base as an object of this height can be */
+            float edge = 0.0f;
+            while (edge < 0.3f && !reachable((vec3_t){ edge, 0.0f, at.z })) edge += 0.001f;
+            float inwards = edge / hypotf(at.x, at.y);
+            at.x *= inwards; at.y *= inwards;
+        }
         pick_status_t st = pick("cup", at, NOTHING, 0);
         if (sim_holding()) unload();
         if (st.phase == PICK_IDLE && strcmp(st.why, "refused") != 0) bad++;

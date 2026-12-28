@@ -46,7 +46,7 @@ A prompt to give with it:
 | Type of the pick command | A ROS 2 action | A pick takes seconds, can fail, reports progress, and must be cancellable. A topic gives no answer, and a service has no progress and no cancel. |
 | Where the picking logic runs | On the arm | Only about one command per second crosses the link, so its delay hardly matters, and the arm can finish a pick with the cable unplugged. |
 | If the link drops in mid-pick | The arm finishes the pick | Decided by the arm's owner. The arm has everything it needs for the pick, and ROS can fetch the result once the link is back. |
-| Chip | STM32H5 or F4 for the arm | An F103 runs it too, even the small F103C8 (64 KB flash, 20 KB RAM), but with only 2 KB of RAM and 2 KB of flash to spare. That is too tight to grow. |
+| Chip | STM32H5 or F4 for the arm | An F103 runs it too, even the small F103C8 (64 KB flash, 20 KB RAM), but with only 2 KB of RAM and 1 KB of flash to spare. That is too tight to grow. |
 | Name | Not "pico-ros" | Pico-ROS is an existing library, and this project uses it. |
 
 ## 3. Architecture
@@ -313,7 +313,7 @@ This proves the chip, the clock and the ROS link before anything can move.
 - Write `board_servo_read()` and `board_servo_write()` and link them instead of `test/sim.c`. For bus or CAN servos, start transfers from interrupts or DMA and exchange only the newest values here.
 - Put joint limits, directions and zero offsets in that file. Measure your arm, write its four lengths and `SPEED` into `MY_ARM` in the Makefile, and add `$(MY_ARM)` to the compiler line of your board. `make check-my-arm` then tests it: the test places everything by these lengths. The emulated boards and the simulators keep the example arm, because their tests need it. An arm with different joints needs its own `arm_ik()` and `arm_fk()`; the test checks that the two agree.
 - If a real servo trails its target by more than 0.1 rad (`MAX_LAG`), the path slows down to wait for it. No command runs more than 0.2 rad (`MAX_AHEAD`) ahead of its joint, so a blocked joint does not leap when it comes free.
-- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`. If no joint is more than 0.1 rad beside the upright pose, the hand goes up by 1 cm as it is and then straightens up. Only after that do the fingers open. `make check-my-arm` tries this from 600 resting poses of your arm, down to fingertips that touch the table, and fails if they would go any lower.
+- Do not substitute a commanded angle for measured feedback on the physical arm. Establish the startup pose before enabling motion. From a tilted or stretched pose, the first pick raises the shoulder and then moves all joints to `ready_pose()`, where the shoulder comes down only after the elbow. If no joint is more than 0.1 rad beside the upright pose, the hand goes up by 1 cm as it is and then straightens up. Only after that do the fingers open. `make check-my-arm` tries this from 600 resting poses of your arm, down to fingertips that touch the table. It fails if they would sink, unless they lay higher than the ready pose or the end of the approach.
 - Return `false` from `board_servo_read()` until every servo has answered once, when one stops answering, and while servo power is off.
 - Let the second contact of the emergency stop and a monitor of the servo supply trigger an interrupt that sets a flag. `board_servo_power_lost()` returns the flag and clears it, but it stays set while the power is off. As long as it is set, `board_servo_write()` sends nothing. That is how the controller learns that its last command is void, even if somebody has only tapped the button and capacitors have carried the servos over it. The servos have to forget that command, too: stop the pulses of PWM servos in this interrupt, because the timer goes on repeating the last one, and switch off the torque of bus servos that keep their target.
 - Ask each servo at least 200 times per second. Below 100, a joint that somebody pushes may look like one with a failed encoder. Do not filter the angles: a filter hides the leap that gives a wrong one away. If the servos have a speed limit of their own, set it to 5 rad/s. `servo_task` relies on no joint being faster, and then no fault can make the arm hit harder.
@@ -392,8 +392,8 @@ Emulation results. The flash size and the fixed RAM are those of the current con
 | What | Result |
 |---|---|
 | OS core (`core/rt.c`, Cortex-M3) | 300 bytes flash, 12 bytes RAM |
-| Whole firmware, with simulator and log text | 62 KB flash on M3 with link-time optimisation, 70 to 71 KB on the others without |
-| RAM on an F103 | about 18,600 of 20,480 bytes: 15,500 fixed (11,264 of them the ROS memory pool) and up to 3,100 of stack |
+| Whole firmware, with simulator and log text | 64 KB flash on M3 with link-time optimisation, 73 to 74 KB on the others without |
+| RAM on an F103 | about 18,700 of 20,480 bytes: 15,600 fixed (11,264 of them the ROS memory pool) and up to 3,100 of stack |
 | ROS memory pool in use | up to 10,504 bytes in normal work, 11,880 when flooded with the longest messages |
 | Publish / read a 20-byte topic | 17 / 23 instructions on M3, 17 / 13 on M4F |
 | Joint angles for a position (`arm_ik`) | 7,375 instructions on M3, 535 on M4F |
