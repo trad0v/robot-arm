@@ -48,6 +48,8 @@ vec3_t arm_fk(const float q[4]) {
                                                                   Afterwards, the joints have to answer for this long without a jump */
 #define WRONG_MS   100u                                        /* an impossible angle for this long: the encoder has failed.
                                                                   An opening that leaps to 0 has to last this long, too */
+#define TELL_MS    60u                                         /* pick_task hears of a power cut for this long, even if it is late.
+                                                                  Later than this, the watchdog resets the chip (PLAN.md, M1) */
 #define APART      0.005f                                      /* metres: fingers that far further open than before a power cut were pulled apart */
 #define JUMP       0.05f                                       /* radians: an angle this far from where the joint can be is impossible */
 #define TURN       0.005f                                      /* radians per ms: no joint turns faster */
@@ -87,7 +89,7 @@ void servo_task(void) {
 
     bool fresh = joint_target_count() != stale && joint_target_read(&target);
     if (fresh && target.mode == TARGET_HOLD) stop = true;      /* remember it: the sensors may be wrong right now, and a new goal may overwrite it */
-    if (board_servo_power_lost()) { stop = limp = true; cut = SILENT_MS; }            /* however briefly: the last command is void */
+    if (board_servo_power_lost()) { stop = limp = true; cut = TELL_MS; }              /* however briefly: the last command is void */
     if (cut) joint_state_publish(&unknown);                    /* ends the pick */
     if (!board_servo_read(&now) || !joints_known(&now) || !(started || isfinite(now.grip_force))) {
         /* Send nothing: servos that get their power back would leap to it. At power-up, wait for the force as well: the hand may
@@ -97,12 +99,12 @@ void servo_task(void) {
         if (off) joint_state_publish(&unknown);                /* until then, readers keep the last good sample */
         return;
     }
-    /* With power, a joint is on the way from its last angle to its command. After a short power cut, somebody may have pushed it
-       away from there. In both cases it is no further than it can have turned since the last answer, and since the last possible pose. */
+    /* With power, a joint is on the way from its last angle to its command, and no further than it can have turned since the last
+       possible pose. After a short power cut it has no command, and has to be about where it was: it can only have fallen or been pushed. */
     float since = TURN * (float)(silent + 1u), turn = since + TURN * (float)wrong, play = limp && !off ? JUMP + since : JUMP;
     bool here[4], possible = true;
     for (int i = 0; i < 4; i++) {
-        float to = off ? seen[i] : cmd.q[i];
+        float to = off || limp ? seen[i] : cmd.q[i];
         here[i] = now.q[i] > fminf(seen[i], to) - play && now.q[i] < fmaxf(seen[i], to) + play && fabsf(now.q[i] - seen[i]) < JUMP + turn;
         possible = possible && here[i];
     }
@@ -137,16 +139,12 @@ void servo_task(void) {
     if (doubt) now.grip = opening = fmaxf(opening, towards(opening, cmd.grip - 3.0f * EMPTY_GRIP, GRIP_STEP));
     else if (!leap || empty > 5u * WRONG_MS) opening = now.grip;
     if (failed || !possible) {
-        /* Stand still: repeat the last command. If it is void after a power cut, do not let the arm fall until the angle is right
-           again: hold the others where they are, and this joint at its last angle. Any angle may be wrong: turn no joint further than MAX_AHEAD. */
+        /* Stand still: repeat the last command. After a power cut it is void, and then nothing is sent until a pose can be trusted:
+           a guess would move a joint. Once an encoder has failed, that takes a reset. */
         if (failed) joint_state_publish(&unknown);
-        else if (limp) {
-            for (int i = 0; i < 4; i++) if (!here[i]) now.q[i] = towards(cmd.q[i], seen[i], MAX_AHEAD);
-            hold(&cmd, now.q, now.grip);
-            limp = false;
-        } else if (++wrong == WRONG_MS)                        /* the opening may be wrong, too: leave the fingers */
+        else if (++wrong == WRONG_MS)                          /* any angle may be wrong: turn no joint far. The opening, too: leave the fingers */
             for (int i = 0; i < 4; i++) cmd.q[i] = towards(cmd.q[i], seen[i], MAX_AHEAD);
-        if (!limp) board_servo_write(&cmd);                    /* no servo power, and an encoder has failed: nothing until a reset */
+        if (!limp) board_servo_write(&cmd);
         return;
     }
     wrong = 0;
@@ -204,11 +202,15 @@ bool pick_ready(void) {
 }
 
 static bool moving;                                            /* the job has sent the servos somewhere */
+static uint32_t told;                                          /* how often servo_task had told the joints when pick_task last looked */
 static void stop_at(const joint_state_t *now, pick_status_t *st, pick_phase_t phase, const char *why) {
     static const joint_target_t stop = { .mode = TARGET_HOLD };
     /* Not if the arm stands still already: it hangs a little below its command, and would sink by that much each time.
        Not if the joints are unknown either: servo_task then finds a pose to hold by itself. */
-    if (moving && joints_known(now)) joint_target_publish(&stop);
+    if (moving && joints_known(now)) {
+        joint_target_publish(&stop);
+        told = joint_state_count();                            /* a new job begins where the arm is after the stop */
+    }
     st->phase = phase;
     st->why = why;
     st->progress = 0.0f;
@@ -268,7 +270,6 @@ void pick_task(void) {
     static joint_state_t start;                                /* the pose before that */
     static float beside[4], rest;                              /* ... and the part of its distance from the path's pose that is left */
     static bool opened;                                        /* the fingers have been told to open */
-    static uint32_t told;                                      /* how often servo_task had told the joints at the last run */
     pick_cmd_t cmd;
     joint_state_t now;
     joints_t out;
