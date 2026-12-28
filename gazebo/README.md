@@ -15,7 +15,7 @@ On Windows, you can instead open `gazebo/Start-Windows.cmd`. It looks for a dist
 
 The first launch uses sudo to enable Ubuntu Universe and the official ROS package source and to install ROS 2 Jazzy Desktop, Gazebo, ros_gz, RViz and development tools. Review [install.sh](install.sh) for package details. Use a normal account with an internet connection and no other ROS environment active.
 
-After the bridge connects, one replay starts automatically. The orange arm approaches a teal cylinder. Contact and slip depend on the simulated physics. Close Gazebo to stop. For a blank window try `bash setup.sh --software`. For manual control use `bash setup.sh --no-replay` and start the replay with `bash replay.sh` in a second terminal.
+After the bridge connects, one replay starts automatically. The orange arm grips a teal cylinder and lifts it by about 75 mm. Contact and slip depend on the simulated physics. Close Gazebo or the terminal to stop. For a blank window try `bash setup.sh --software`. For manual control use `bash setup.sh --no-replay` and start the replay with `bash replay.sh` in a second terminal.
 
 ## View the wrist sensors
 
@@ -31,9 +31,9 @@ For the point cloud alone, omit `--camera`. Add `--software` if RViz has renderi
 | ROS 2 topic | Data |
 |---|---|
 | `/arm/gz/lidar/points` | 16 × 16 PointCloud2 at a target rate of 20 Hz |
-| `/arm/gz/camera/image_raw` | 320 × 240 wrist RGB |
+| `/arm/gz/camera/image_raw` | 320 × 240 wrist RGB, with the jaws at the top |
 | `/arm/gz/camera/camera_info` | Camera calibration |
-| `/arm/gz/joint_states` | Four arm joints and two fingers |
+| `/arm/gz/joint_states` | Four arm joints and two fingers. All read 0 at the start, where the controller's angles are 0.3, 1.4, -1.7 and -1.27 rad |
 | `/clock` | Simulation time |
 
 To check message delivery, run `source env.bash` followed by `python3 check.py` in the gazebo folder. Each new terminal needs that environment for ROS CLI commands. The launch scripts set domain 46 and local discovery. To disable one bridge use `CAMERA=0 bash setup.sh` or `LIDAR=0 bash setup.sh`. RViz needs the LiDAR bridge to detect its frame.
@@ -49,7 +49,8 @@ From this folder, choose the command for your task.
 | `bash fast.sh --compare` | Compare GCC and FTLC builds and run the host tests |
 | `bash fast.sh --debug` | Break at pick_task in GDB |
 | `bash debug.sh` | Build the ROS interfaces and start the GCC host fixture in GDB |
-| `bash replay.sh --trace local-pick.txt` | Send the rebuilt trajectory to the running simulation |
+| `bash replay.sh --trace local-pick.txt` | Bring the arm to its start and the part back to its place, then send the rebuilt trajectory to the running simulation |
+| `source env.bash` and then `python3 test_lift.py` | Pick several times in a row without a window, also after a replay that was broken off, and check that the hand lifts the part and holds it. Takes about two minutes |
 
 [fast.sh](fast.sh) downloads optional [FTLC 0.4.25](https://github.com/rysana-os/ftlc/releases/tag/0.4.25) into the user cache and checks its pinned SHA-256. It compiles only the host C simulation and tests. ROS and STM32 builds keep their normal compilers. The comparison checks the deterministic pick trace and named tests. Random test totals can vary by C runtime.
 

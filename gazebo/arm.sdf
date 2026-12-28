@@ -486,7 +486,8 @@
           </material>
         </visual>
         <sensor name="rgb" type="camera">
-          <pose>0.039 -0.005 .023 0 0.418879 0</pose>
+          <!-- Half a turn about the optical axis: the jaws are at the top of the image, as in the depth grid and in the Godot simulator. -->
+          <pose>0.039 -0.005 .023 3.141593 0.418879 0</pose>
           <always_on>true</always_on>
           <update_rate>20</update_rate>
           <topic>/arm/gz/camera/image_raw</topic>
@@ -619,6 +620,7 @@
           <limit>
             <lower>-0.005</lower>
             <upper>0.037</upper>
+            <effort>8</effort>
           </limit>
         </axis>
       </joint>
@@ -698,6 +700,7 @@
           <limit>
             <lower>-0.005</lower>
             <upper>0.037</upper>
+            <effort>8</effort>
           </limit>
         </axis>
       </joint>
