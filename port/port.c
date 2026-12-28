@@ -5,6 +5,8 @@
 #include "zenoh-pico/link/transport/serial_protocol.h"
 #include "zenoh-pico/system/platform.h"
 
+_Static_assert(_ZP_EXECUTOR_MAX_NUM_FUTURES == Z_RUNTIME_MAX_TASKS, "connecting to the router would never return");
+
 #ifndef PORT_POOL_BYTES
 #define PORT_POOL_BYTES 12288u
 #endif

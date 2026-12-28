@@ -27,7 +27,7 @@ A prompt to give with it:
 
 **Rules for whoever builds this**
 
-1. `core/` and `arm/` never include anything from ROS or Zenoh. The Bazel build enforces it.
+1. `core/` and `arm/` never include anything from ROS or Zenoh. Both builds enforce it.
 2. Every topic has one writer. Publish with a pointer; the topic copies the message. Never store a pointer you were given.
 3. Tasks never wait. No delays, printing, memory allocation or link access in a task. Anything slow belongs in the background loop.
 4. Only the ROS link allocates memory, and only from its own fixed pool.
@@ -273,7 +273,7 @@ Run everything in section 6. **Done when** `check` succeeds and `acceptance` pri
 
 This proves the chip, the clock and the ROS link before anything can move.
 
-- Copy `boards/stm32f405` to a folder for your board. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
+- Copy `boards/stm32f405` to a folder for your board, and its lines in the `Makefile` without `-DEMULATED`. The compiler then stops until you have written what a real board needs. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
 - Check that the interrupt lines in `app/main.c` (20 and 21) are not used by anything else on your chip.
 - Give `pick_task` two things that the simulated servos never asked for, while nothing can break. A ramp: today the hand goes from rest to full speed in one 10 ms step, which is about 3 g. And an early end when the hand meets something on the way down: today it presses on until the time limit ends the pick.
 - Add a watchdog that only `servo_task` feeds, so a hung control loop resets the chip.
@@ -330,7 +330,7 @@ Almost all of these cost a failure during development. The code already handles 
 |---|---|---|
 | The router ignores every serial packet | Zenoh's serial checksum is not the usual CRC-32. It uses the constant 0x04C11DB7 with right shifts, so CRC hardware and standard libraries give other values | Own table in `port/port.c` |
 | Router log: "Recv buffer is too small" | The ROS router refuses a serial link with packets under 1500 bytes | `BATCH_UNICAST_SIZE` is 1500 and the receive buffer 2048. Our own serial framing needs no packet buffers; the library's needs about four of 1.5 KB |
-| Connecting never returns | `_ZP_EXECUTOR_MAX_NUM_FUTURES` differs from `Z_RUNTIME_MAX_TASKS` | Both are 8 |
+| Connecting never returns | `_ZP_EXECUTOR_MAX_NUM_FUTURES` differs from `Z_RUNTIME_MAX_TASKS` | Both are 8; `port/port.c` does not compile if they differ |
 | The link starts again and again, and the board log says the memory pool is full | Too little memory, for example after adding a publisher. zenoh-pico does not survive a failed allocation everywhere: goals went unanswered or the board crashed | `z_malloc()` never returns NULL. It jumps back to `main()`, which starts the link again with an empty pool; the tasks carry on. Raise `PORT_POOL_BYTES` |
 | Messages cross the cable although nobody listens | `INTEREST` is switched off in `port/make_config.py`. It would prevent that, but takes 7 KB of flash and 1.4 KB of the memory pool | Off on purpose. Switch it on for a chip with room to spare |
 | Undefined `_sbrk` or a missing handler with `-flto` | Link-time optimisation drops functions that only the C library or the hardware calls | Mark them `__attribute__((used))` |
@@ -340,7 +340,7 @@ Almost all of these cost a failure during development. The code already handles 
 | A pulled cable goes unnoticed for a minute | The router's default lease is 60 s | Start the router with `lease=2000` |
 | Crash after reconnecting | The memory pool is emptied for each new connection, so old Zenoh handles point into nowhere | `pick_action_start()` clears and declares everything again |
 | Fault with CFSR 00080000 | A float was used before the floating-point unit was on | `Reset_Handler` switches it on first |
-| Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only in `EMULATED` builds |
+| Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only the board files for the emulator use it: `mps2`, and `stm32f405` with `EMULATED` |
 | `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |
 | Serial bytes lost (seen coming, not suffered) | A task has the same priority as the serial interrupt, or a higher one | Priority 1 is kept for the serial interrupt |
 | The board freezes after a lost byte (seen coming, not suffered) | A receive overrun raises the serial interrupt as well. Left uncleared, it comes back at once, and no task runs until the next byte arrives | `boards/stm32f405/board.c` clears it by reading SR and then DR, and `overrun.c` next to it tests that, because the emulator never loses a byte. Every new board file has to do the same; an STM32H5 needs `USART_ICR`, and there the freeze would be permanent |

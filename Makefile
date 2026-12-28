@@ -13,7 +13,7 @@ M4F := $(ARM) -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 CC_m3   := $(ARM) -flto=auto -mcpu=cortex-m3 -DCPU_HZ=25000000u -DPORT_POOL_BYTES=11264u   # link-time optimisation makes it fit the 64 KB of an STM32F103C8
 CC_m4f  := $(M4F) -DCPU_HZ=25000000u
 CC_m33  := $(ARM) -mcpu=cortex-m33 -mfpu=fpv5-sp-d16 -mfloat-abi=hard -DCPU_HZ=20000000u -DUART1_BASE=0x50201000u -DUART1_IRQ=35
-CC_f405 := $(M4F) -DCPU_HZ=168000000u
+CC_f405 := $(M4F) -DCPU_HZ=168000000u -DEMULATED          # leave EMULATED out for a real board: its file then says what is missing
 CC_pc   := gcc -g -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -DCPU_HZ=1u -DPORT_POOL_BYTES=49152u
 LD_m3   := boards/mps2/f103c8.ld
 LD_m4f  := boards/mps2/f103cb.ld
@@ -30,7 +30,7 @@ VARIANTS := $(CHIPS) pc
 # ---- what goes in ----
 INC := -Icore -Iarm -Iros -Iport -Iboards -isystem $(P)/src -isystem $(Z)/include -isystem $(U)/include -isystem $(P)/thirdparty/config
 # _ZP_EXECUTOR_MAX_NUM_FUTURES must equal Z_RUNTIME_MAX_TASKS in port/zenoh_generic_config.h, or connecting never returns
-DEF := -std=gnu11 -DZENOH_GENERIC -DZENOH_LOG_LEVEL=0 -D_ZP_EXECUTOR_MAX_NUM_FUTURES=8 -DNDEBUG -DEMULATED
+DEF := -std=gnu11 -DZENOH_GENERIC -DZENOH_LOG_LEVEL=0 -D_ZP_EXECUTOR_MAX_NUM_FUTURES=8 -DNDEBUG
 STRICT := -Wall -Wextra -Wno-override-init -Werror=incompatible-pointer-types -Werror=implicit-function-declaration
 APP := arm/arm ros/pick_action port/port app/main test/sim
 # all of zenoh-pico except its operating-system layers and its serial framing, which port/port.c replaces
@@ -42,12 +42,15 @@ all: $(VARIANTS:%=build/%/arm.elf) build/m3/stress.elf build/m3/speed.elf build/
 
 comma := ,
 define variant
-build/$(1)/third_party/%.o: third_party/%.c port/zenoh_generic_config.h Makefile
+build/$(1)/third_party/%.o: third_party/%.c port/zenoh_generic_platform.h port/zenoh_generic_config.h Makefile
 	@mkdir -p $$(@D)
 	@$(CC_$(1)) -w $(DEF) $(INC) -c $$< -o $$@
 build/$(1)/%.o: %.c $(wildcard core/*.h arm/*.h ros/*.h port/*.h boards/*.h) port/zenoh_generic_config.h Makefile
 	@mkdir -p $$(@D)
-	@$(CC_$(1)) $(STRICT) $(DEF) $(INC) -c $$< -o $$@
+	@$(CC_$(1)) $(STRICT) $(DEF) $$(INC) -c $$< -o $$@
+# core/ and arm/ cannot see a header of ROS or Zenoh
+build/$(1)/core/%.o: INC := -Icore
+build/$(1)/arm/%.o: INC := -Icore -Iarm
 build/$(1)/arm.elf: $(patsubst %,build/$(1)/%.o,$(APP) $(LIBS) $(BOARD_$(1)))
 build/$(1)/stress.elf: $(patsubst %,build/$(1)/%.o,test/stress test/fasttick $(BOARD_$(1)))
 build/$(1)/speed.elf: $(patsubst %,build/$(1)/%.o,test/speed arm/arm test/sim $(BOARD_$(1)))
@@ -57,8 +60,21 @@ build/$(1)/%.elf: $(LD_$(1)) $(if $(LD_$(1)),boards/sections.ld)
 endef
 $(foreach v,$(VARIANTS),$(eval $(call variant,$(v))))
 
-port/zenoh_generic_config.h: port/make_config.py
+port/zenoh_generic_config.h: port/make_config.py | build/library
 	python3 port/make_config.py $(Z)
+	@sed 's|.*|/* made from & */|' build/library >> $@
+# This header and build/ belong to one library: its commit and our patch, as fetch.sh writes them into .patched. The last line of the
+# header names it, and so does build/library. If another library is there now, all that was made with the old one goes, before make
+# looks at any date: the date of a restored copy says nothing. Nobody notices changes that you make by hand in the library.
+$(shell bash third_party/fetch.sh --check > /dev/null && \
+  ! { cmp -s $(P)/.patched build/library && grep -qsFf build/library port/zenoh_generic_config.h; } && \
+  rm -rf build/library port/zenoh_generic_config.h build/frame_test $(VARIANTS:%=build/%))
+# Without the right library, every build that uses it stops here, also in a folder that was built before this file existed: there, make
+# would skip it if it were not phony. The + lets a dry run (make -n) look as well.
+.PHONY: build/library
+build/library:
+	+@bash third_party/fetch.sh --check
+	@mkdir -p build; [ -e $@ ] || cp $(P)/.patched $@
 
 # no-sanitize=shift: zenoh-pico's own serial.c, used here as the reference, shifts a byte into the sign bit
 build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) port/zenoh_generic_config.h Makefile
@@ -67,7 +83,7 @@ build/frame_test: test/frame_test.c port/port.c $(wildcard port/*.h boards/*.h) 
 
 build/arm_test: test/arm_test.c test/sim.c arm/arm.c arm/arm.h core/rt.h Makefile
 	@mkdir -p build
-	@$(CC_pc) $(STRICT) $(DEF) $(INC) $(filter %.c,$^) -lm -o $@
+	@$(CC_pc) $(STRICT) $(DEF) -Icore -Iarm $(filter %.c,$^) -lm -o $@
 
 build/sample: simulation/sample.c test/sim.c arm/arm.c arm/arm.h core/rt.h Makefile
 	@mkdir -p build
@@ -83,7 +99,30 @@ check-frames: build/frame_test
 	@echo "== serial framing"; ./$<
 check-topics: build/m3/stress.elf
 	@$(QEMU) -M mps2-an385 -kernel $< > build/stress.txt 2>&1; echo "== topics under stress"; cat build/stress.txt; grep -q '^PASSED' build/stress.txt
+check: check-library
+.PHONY: check-library
+# In a copy of its own. The header is made once, and not again after a new date. If it is from another library, or another library is
+# there now, everything goes that was made before, even with a date ahead of the clock. Then an empty and a wrong marker stop make,
+# newer and older than everything, and also where the header is from before there was a build/library.
+COPY := MAKEFLAGS= make -C build/copy port/zenoh_generic_config.h
+check-library: build/library
+	@echo "== a library that does not belong to this commit stops make, whatever its date is"
+	@rm -rf build/copy; mkdir -p build/copy/port build/copy/$(P); cp Makefile build/copy; cp -p port/make_config.py build/copy/port
+	@cp third_party/fetch.sh third_party/changes.patch build/copy/third_party; ln -s "$(CURDIR)/$(P)/thirdparty" build/copy/$(P)
+	@cp $(P)/.patched build/copy/$(P); $(COPY) | grep -q make_config
+	@touch build/copy/$(P)/.patched; ! $(COPY) | grep make_config
+	@for other in header library; do ( cd build/copy; \
+	  if [ $$other = header ]; then sed -i 's/made from ./made from another /' port/zenoh_generic_config.h; \
+	  else echo >> third_party/changes.patch; echo "$$(cut -d ' ' -f 1 $(P)/.patched) $$(sha256sum < third_party/changes.patch)" > $(P)/.patched; fi; \
+	  mkdir -p build/pc; touch -d '1 hour' build/pc/arm.elf port/zenoh_generic_config.h ); \
+	  $(COPY) | grep -q make_config && [ ! -e build/copy/build/pc ] || { echo "what another $$other has left is still there"; exit 1; }; done
+	@for marker in "" "another commit"; do for date in now 2001-01-01; do \
+	  printf "$$marker" > build/copy/$(P)/.patched; touch -d $$date build/copy/$(P)/.patched; \
+	  ! $(COPY) > build/copy.txt 2>&1 && grep -q 'not the version' build/copy.txt || { echo "make takes the marker '$$marker' of $$date"; exit 1; }; done; done
+	@rm build/copy/build/library; ! $(COPY) > build/copy.txt 2>&1 || { echo "make takes a wrong library in a folder that was built before"; exit 1; }
 check-types: port/zenoh_generic_config.h
+	@echo "== the F405 board file is not ready for a real board, and says so"
+	@$(CC_f405) -UEMULATED $(DEF) $(INC) -c boards/stm32f405/board.c -o /dev/null 2>&1 | grep -m1 -o 'Real board: add.*'
 	@echo "== a wrong message type is a compile error"; printf '#include "arm.h"\nvoid f(void) { joints_t j = {0}; pick_cmd_publish(&j); }\n' \
 	  | $(CC_m3) $(STRICT) $(DEF) $(INC) -x c -c - -o /dev/null 2>&1 | grep 'error:.*incompatible pointer type'
 # gazebo/pick.txt is a recorded pick. The comparison fails when the controller no longer moves like that.
