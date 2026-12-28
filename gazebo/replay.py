@@ -1,41 +1,57 @@
 """Play the simulated C controller reference on Gazebo command topics only."""
 import argparse
-import math
 from pathlib import Path
+import subprocess
 import time
+import xml.etree.ElementTree as ET
 
+import pick_trace
+
+HERE = Path(__file__).resolve().parent
 JOINTS = ('yaw', 'shoulder', 'elbow', 'wrist', 'left', 'right')
 HOME = (0.3, 1.4, -1.7, -1.27)
 
 
 def samples(path):
-    last = -1
-    for line in path.read_text().splitlines():
-        row = list(map(float, line.split()))
-        if len(row) != 12 or not all(map(math.isfinite, row)) or row[0] <= last:
-            raise ValueError('Expected ordered 12-column C controller samples')
-        last = row[0]
+    for row in pick_trace.read(path.read_text()):
         # Positive openings are per finger. All six Gazebo coordinates are relative to home.
         angles = tuple(q - q0 for q, q0 in zip(row[7:11], HOME))
         # The trace has the measured opening. That only touches an object, so each finger goes 1 mm further to squeeze it.
-        jaw = (row[5] - (2.0 if row[11] else 0.0) - 10.0) / 2000
+        jaw = (row[5] - 2.0 * row[11] - 10.0) / 2000
         if not -0.005 <= jaw <= 0.037 or any(abs(q) > 1.2 for q in angles):
             raise ValueError('Sample outside bench envelope')
         yield row[0] / 1000.0, (*angles, jaw, jaw)
 
 
+def put_back():
+    """Put the part to its place in arm.sdf. After a pick the hand still holds it, and the next replay would begin by dropping it."""
+    x, y, z = ET.parse(HERE / 'arm.sdf').find(".//model[@name='test_piece']/pose").text.split()[:3]
+    try:
+        # The service without /blocking says yes to everything, even if there is no such part.
+        answer = subprocess.run(['gz', 'service', '-s', '/world/bench/set_pose/blocking', '--timeout', '5000',
+                                 '--reqtype', 'gz.msgs.Pose', '--reptype', 'gz.msgs.Boolean',
+                                 '--req', f'name: "test_piece", position: {{x: {x}, y: {y}, z: {z}}}'],
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        answer = str(error)
+    if answer != 'data: true':
+        raise SystemExit(f'Gazebo did not put the part back ({answer or "refused"}), so the arm stays where it is. '
+                         'This needs Gazebo 8.10 or newer, and the part in the world.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--trace', type=Path, default=Path(__file__).with_name('pick.txt'))
+    parser.add_argument('--trace', type=Path, default=HERE / 'pick.txt')
     parser.add_argument('--speed', type=float, default=0.25)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--autoplay', action='store_true', help='Allow startup time and wait 3 seconds before motion')
     args = parser.parse_args()
     if not 0.05 <= args.speed <= 1:
         parser.error('Choose a speed between 0.05 and 1')
-    trace = list(samples(args.trace))
-    if not trace:
-        parser.error('Empty trace')
+    try:
+        trace = list(samples(args.trace))
+    except (OSError, ValueError) as error:
+        parser.error(f'{args.trace}: {error}')
     print(f'{len(trace)} samples, {trace[-1][0]:.2f} simulated seconds', flush=True)
     if args.check:
         return
@@ -62,6 +78,7 @@ def main():
             if time.monotonic() > deadline:
                 raise SystemExit('No active bench. Start Gazebo and its bridge, and press Play.')
             rclpy.spin_once(node, timeout_sec=0.1)
+        put_back()
         if args.autoplay:
             print('Bench connected. Starting the simulated pick in 3 seconds.', flush=True)
             ready = time.monotonic() + 3

@@ -50,6 +50,7 @@ From this folder, choose the command for your task.
 | `bash fast.sh --debug` | Break at pick_task in GDB |
 | `bash debug.sh` | Build the ROS interfaces and start the GCC host fixture in GDB |
 | `bash replay.sh --trace local-pick.txt` | Put the part back and send the rebuilt trajectory to the running simulation |
+| `source env.bash` and then `python3 test_lift.py` | Pick twice in a row without a window, and check that the hand lifts the part and holds it |
 
 [fast.sh](fast.sh) downloads optional [FTLC 0.4.25](https://github.com/rysana-os/ftlc/releases/tag/0.4.25) into the user cache and checks its pinned SHA-256. It compiles only the host C simulation and tests. ROS and STM32 builds keep their normal compilers. The comparison checks the deterministic pick trace and named tests. Random test totals can vary by C runtime.
 
