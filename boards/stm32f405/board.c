@@ -8,7 +8,9 @@
 #else
 #error "Real board: add the PLL set-up for CPU_HZ, board_random() from the RNG at 0x50060800, board_log(), and board_exit() that stops the servos"
 #endif
+#ifndef R                         /* overrun.c has registers of its own */
 #define R(a) (*(volatile uint32_t *)(a))
+#endif
 #define USART1_SR  R(0x40011000u)
 #define USART1_DR  R(0x40011004u)
 #define USART1_BRR R(0x40011008u)
@@ -17,7 +19,15 @@
 #ifndef PCLK2_HZ
 #define PCLK2_HZ 84000000u
 #endif
-void USART1_IRQHandler(void) { while (USART1_SR & (1u << 5)) port_rx_byte((uint8_t)USART1_DR); } /* RXNE */
+#define RXNE (1u << 5)
+#define ORE  (1u << 3)
+/* An overrun raises this interrupt too, sometimes with no byte to fetch. Reading SR and then DR ends it; an STM32H5 needs USART_ICR. */
+void USART1_IRQHandler(void) {
+    for (uint32_t sr; (sr = USART1_SR) & (RXNE | ORE);) {
+        uint8_t byte = (uint8_t)USART1_DR;
+        if (sr & RXNE) port_rx_byte(byte);
+    }
+}
 void board_uart_open(uint32_t baud) {
     R(0x40023830u) |= 1u;                                             /* clock to port A */
     R(0x40023844u) |= 1u << 4;                                        /* clock to USART1 */
