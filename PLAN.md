@@ -27,7 +27,7 @@ A prompt to give with it:
 
 **Rules for whoever builds this**
 
-1. `core/` and `arm/` never include anything from ROS or Zenoh. The Bazel build enforces it.
+1. `core/` and `arm/` never include anything from ROS or Zenoh. Both builds enforce it.
 2. Every topic has one writer. Publish with a pointer; the topic copies the message. Never store a pointer you were given.
 3. Tasks never wait. No delays, printing, memory allocation or link access in a task. Anything slow belongs in the background loop.
 4. Only the ROS link allocates memory, and only from its own fixed pool.
@@ -142,22 +142,23 @@ The driver remembers a loss of servo power until `board_servo_power_lost()` has 
 
 `servo_task` does not trust every answer:
 
-- **Servo power was gone**, even if only for a moment. The last command is void, the pick fails, and older targets no longer count. The arm holds the pose it is in and waits for a new goal. A closed hand closes again. If an angle is impossible just then (see below), it sends nothing until that angle is right again, because a guess would move the joint. Without power for less than 20 ms, a joint cannot get far, so its angle counts only if it is less than 0.15 rad from where the joint last was. If it has moved further while its own encoder was wrong, the arm needs a reset.
+- **Servo power was gone**, even if only for a moment. The last command is void, the pick fails, and older targets no longer count. The arm holds the pose it is in and waits for a new goal. A closed hand closes again. If the servos answer again within 20 ms, no joint can have got far. So an angle counts only near the last one: up to 0.15 rad away, depending on how long the answers were missing, and 0.055 rad once it has been wrong. Until all four count, `servo_task` sends nothing, because a guess would move a joint. If that takes more than 100 ms, the encoder counts as broken, and the arm hangs limp until a reset.
 - **No answer** (`false`, or an angle or an opening that is not a number). It sends nothing. A lost reply or two changes nothing else. After 20 ms the pick fails, too, and the joints may be anywhere. So they first have to answer for 20 ms without a jump, before the arm holds the pose it is in. Fingers that are up to 5 mm further apart than before go back, so a closed hand closes again. Beyond that they stay: somebody may have pulled something out. At power-up, an answer without a valid force counts as none, because the hand may hold something.
-- **An impossible angle.** With power, a joint is on the way from its last angle to the last command, and turns at no more than 5 rad/s. An angle more than 0.05 rad (about 3°) away from there is wrong. `servo_task` does not use it and repeats its last command, so the arm stands still. It remembers a stop that comes meanwhile, and holds the first pose that it can trust again. A new goal waits for that pose, too. After 100 ms the encoder counts as broken: the pick fails, and the arm holds its last known pose and refuses goals until a reset. No joint turns by more than 0.2 rad for that, because the other angles may be wrong, too. If servo power fails as well, before or after that, the arm has no command until the reset. It hangs limp, and a held part may fall.
-- **An opening that leaps to 0.** Fingers cannot do that, and believing it would close an open hand. So the last opening counts until the 0 has lasted for 100 ms. (Fingers that were opening count as going on, but not as open.) After a reset, or 20 ms and more without an answer, `servo_task` sends nothing until then. Only fingers less than 2 mm apart may read 0 at once.
+- **An impossible angle.** With power, a joint is on the way from its last angle to the last command, and turns at no more than 5 rad/s. An angle more than 0.05 rad (about 3°) away from there is wrong. `servo_task` does not use it and repeats its last command, so the arm stands still. It remembers a stop that comes meanwhile, and holds the first pose that it can trust again. A new goal waits for that pose, too. After 100 ms the encoder counts as broken: the pick fails, and the arm holds its last known pose and refuses goals until a reset. No joint turns by more than 0.2 rad for that, because the other angles may be wrong, too. If servo power fails after that, the arm has no command until the reset. It hangs limp, and a held part may fall.
+- **An opening that leaps to 0.** Fingers cannot do that, and believing it would close an open hand. So the last opening counts until the 0 has lasted for 100 ms. (Fingers that were opening count as going on, but not as open.) After a reset, or 20 ms and more without an answer, `servo_task` sends nothing until then, not even to an arm whose hand was closed and empty. While the servos answer, fingers less than 2 mm apart may read 0 at once.
 
 Some limits remain:
 
 - Smaller errors go unnoticed, and so does an angle that runs away at less than 5 rad/s. At the next stop, the arm then goes to where this angle says it is, as fast as the servos can. A wrong opening other than 0 is believed at once.
 - A joint that somebody forces to turn faster than 5 rad/s looks like one with a failed encoder.
 - A wrong angle on the way to the command is believed after some milliseconds. If the joint is blocked at that moment, its right angle then looks wrong, and the encoder counts as broken.
-- The same happens if somebody pushes a joint away just while its own encoder is wrong, or pushes hard against the powered servos while many replies in a row are lost. The arm then holds the last angle that it could trust, and the joint turns back there when it is let go.
-- After a reset or 20 ms without an answer, any pose that lasts is believed, even with a wrong angle in it. So find a broken sensor before you press reset. After a shorter power cut, a wrong angle can only be believed if it is less than 0.15 rad from where the joint last was.
+- The same happens if somebody pushes a joint away just while its own encoder is wrong, or pushes hard against the powered servos while replies are lost. The arm then holds the last angle that it could trust, and the joint turns back there when it is let go.
+- After a reset or 20 ms without an answer, and so after most emergency stops, any pose that lasts is believed, even with a wrong angle in it. The joint then goes to where that angle says it is, as fast as the servos can. So find a broken sensor before you press reset or release the emergency stop.
+- After a shorter power cut, a wrong angle is believed only near the last one. But if the encoder failed just before the cut, the last one can be wrong, too: a joint that somebody had pushed away can swing back by up to about 0.55 rad.
 - A single servo that loses its power, for example through a loose plug, while its angle goes on arriving, turns back to the command when it has power again. Nothing tells `servo_task` about that, unless the driver does (see M2).
 - An opening that stays at 0 closes the hand, then or at the next stop. A force that stays at 0 lets a held object fall at a reset, and at a power cut if the opening read 0 as well and is right again afterwards.
 - A soft object that pushes the fingers more than 5 mm apart while they have no power is not gripped again.
-- Under load the arm hangs a little below its command. Because it holds the measured pose, it sinks by that much at each power cut, and each time the servos do not answer for 20 ms. A correction for steady errors in `servo_task` would end that.
+- Under load the arm hangs a little below its command. Because it stops in the measured pose, it sinks by that much once more at every stop: after a cancel or a failed pick, at each power cut, and each time the servos do not answer for 20 ms. A correction for steady errors in `servo_task` would end that.
 
 ## 5. What ROS 2 sees
 
@@ -185,11 +186,12 @@ float32 progress               # 0..1
 | A joint is blocked for 15 s (60 s at a quarter of the speed) | `ABORTED`, "timed out" |
 | At the start of a pick, the arm gets lower instead of higher, for example because a joint gives way or is much slower than the others, or because the hand lay behind the base | `ABORTED`, "arm sinks towards the table", after a few millimetres. A weak arm then sinks a little further (section 4). Further goals end the same way, without moving the arm, until servo power has been cut. Then lift the arm by hand, with the hand in front of the base |
 | Servo power is cut, even for a moment, or a servo does not answer for 20 ms | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
-| An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset |
+| An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset. If servo power fails as well, section 4 says what happens |
 | The object is so high (from about 25 cm in the simulator) that the hand cannot get above it from where it is | `ABORTED`, "path leaves the workspace", before the arm moves |
 | Cancel | `CANCELED`. The arm holds the pose it is in, so a blocked or pushed arm lets go. A closed hand stays closed |
 | Cable out in mid-pick | The arm disappears from ROS after 2 s. Once it is visible again, ask for the result again and you get it. A request sent while the arm is away is never answered |
 | Arm reset in mid-pick | The result comes back as "unknown goal" |
+| The last goal again, with the same ID | Goal rejected, although the arm is carrying it out or has ended it already. Ask for the result of this ID |
 
 **Start the router** on the PC with the serial port and a short lease. The lease makes both sides notice a dead cable within seconds; the ROS default is a minute.
 
@@ -210,12 +212,25 @@ export RMW_IMPLEMENTATION=rmw_zenoh_cpp ROS_DOMAIN_ID=0     # the arm is always 
 ros2 action send_goal --feedback /arm/pick arm_msgs/action/Pick '{object: bolt, position: {x: 0.25, y: 0.05, z: 0.02}}'
 ```
 
+**After a disturbance on the cable.** The arm sends its status when the state of a goal changes, and each time the link comes up. Only programs that are subscribed at that moment get it, so subscribe before you send a goal. A damaged message from the PC is lost, and neither side says so. Repeat a cancel request until it is answered. A damaged message from the arm makes the router close the link ("CRC does not match" in its log), and the arm is away for about 3 s.
+
+**If a goal is not answered**, the arm may be carrying it out, or may have done so already. Silence proves nothing, however long it lasts: the answer and the status can be lost as well as the goal. A new ID in the status topic proves nothing either, unless it is exactly yours, because other programs send goals too. So send neither this goal again nor any other one before the arm has told you what became of it:
+
+1. Choose the ID of each goal yourself, and keep it. In Python, use `send_goal_async(goal, goal_uuid=...)`. In C++, `rclcpp_action::Client` makes up an ID and tells you only with the answer, so send the goal with a plain service client for `arm_msgs::action::Pick::Impl::SendGoalService` on `/arm/pick/_action/send_goal`. You get no goal handle this way. To stop the arm, call `async_cancel_all_goals()` of an action client.
+2. Ask for the result of exactly this ID with a plain service client for `GetResultService` on `/arm/pick/_action/get_result`, and repeat the request once a second until it is answered. While the pick is running, the answer waits for its end. The arm keeps only the newest request, so it may answer another program instead of you.
+3. A result tells you how your goal ended. "unknown goal" tells you only that the last goal of the arm is another one, or that it has had none since it started. If nobody, you included, has sent another goal since yours, and the arm was neither switched off nor reset, yours was lost or refused, and you can send it again. Use the same ID: if the first message arrives after all, the arm refuses the second. A reset takes the arm out of ROS for only about 0.3 s. To notice every one, check `server_is_ready()` ten times a second, from before you send the goal. If you are not sure of all that, look where the arm and the object are first. Then send a new goal with a new ID, because `rclpy` raises an error when one ID is accepted twice.
+
+**Asking for a result again, from C++.** `rclcpp_action` sends only one result request for each goal handle, so a second `async_get_result()` waits for the lost answer for ever. Use the plain service client of step 2. `rclpy` sends a new request each time.
+
 **Wire format, for work on `ros/`**
 
 - An action is three services and two topics: `_action/send_goal`, `_action/cancel_goal`, `_action/get_result`, `_action/feedback`, `_action/status`. All five must exist, or ROS clients wait for ever.
 - Each has the Zenoh key `<domain>/<name>/<type>_/RIHS01_<hash>`, for example `0/arm/pick/_action/send_goal/arm_msgs::action::dds_::Pick_SendGoal_/RIHS01_9452…`. Pico-ROS adds the trailing `_` and `RIHS01_`. It puts the node name in front of service names, but not in front of topic names.
 - A payload is CDR: the four bytes `00 01 00 00`, then the fields in little-endian order. Each number is aligned to its own size, **counted from after those four bytes**. A string is a 32-bit length that includes the final zero, then the characters and the zero.
 - A reply repeats the sequence number and client id from the request's 33-byte attachment (`answer()` does it), or ROS drops the reply.
+- A goal is answered first and handed to the arm after that. If the answer cannot be sent, or the memory pool runs out while sending it, the arm stays where it is.
+- The arm refuses a name whose length does not count exactly one zero, at its end.
+- It also refuses the ID of the last goal that it took, so that this goal is not carried out twice when it comes again. It remembers no other ID. After another goal, after a reset, or under a new ID, a repeated goal moves the arm again. `rclcpp_action` and `ros2 action send_goal` always make up a new ID.
 - `get_result` is answered when the pick ends, not when it is asked. Keep the query, answer it later, then drop it; dropping tells the client that the answer is complete.
 - The arm does not know ROS time. Ignore the source time stamp that ROS shows for its messages.
 
@@ -244,6 +259,7 @@ app/         main.c                  task table and background loop
 boards/      board.h startup.h ...   mps2 (emulated M3, M4F, M33), stm32f405, pc
              stm32f405/overrun.c     the F405's serial interrupt when a byte is lost
 test/        arm_test.c              the arm logic on a PC, with simulated servos (sim.c)
+             action_test.c           the action server: failed answers, repeated goals, broken names
              frame_test.c            serial framing against zenoh-pico's own
              stress.c fasttick.c     topics under constant interruption
              speed.c                 instruction counts
@@ -273,7 +289,7 @@ make -j4 -O check                           # half a minute, no ROS needed
 source /opt/ros/jazzy/setup.bash
 (cd ros_ws && colcon build)
 source ros_ws/install/setup.bash
-make -j4 -O acceptance                      # half a minute, against real ROS 2 (if python3 is not 3.12, add ROS_PYTHON=/usr/bin/python3.12)
+make -j4 -O acceptance                      # about a minute, against real ROS 2 (if python3 is not 3.12, add ROS_PYTHON=/usr/bin/python3.12)
 python3 test/rig.py m3                      # an emulated arm to play with; it prints the commands to type
 ```
 
@@ -301,11 +317,11 @@ Run everything in section 6. **Done when** `check` succeeds and `acceptance` pri
 
 This proves the chip, the clock and the ROS link before anything can move.
 
-- Copy `boards/stm32f405` to a folder for your board. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
+- Copy `boards/stm32f405` to a folder for your board, and its lines in the `Makefile` without `-DEMULATED`. The compiler then stops until you have written what a real board needs. Set up the clock and the serial pins, and write `board_random()` (random generator of the chip), `board_log()` (a second serial port or the debugger) and `board_exit()` (stop the servos, then halt). An STM32H5 has different serial port registers from the F405.
 - Check that the interrupt lines in `app/main.c` (20 and 21) are not used by anything else on your chip.
 - Give `pick_task` two things that the simulated servos never asked for, while nothing can break. A ramp: today the hand goes from rest to full speed in one 10 ms step, which is about 3 g. And an early end when the hand meets something on the way down: today it presses on until the time limit ends the pick.
 - Add a watchdog that only `servo_task` feeds, so a hung control loop resets the chip.
-- Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset.
+- Write `test/rig_real.py` with the same methods as `Rig` in `test/rig.py`. It opens the real serial port, reads the log, and asks a person to pull the cable or press reset. Keep `test/cable.py` in between and let it open that port instead of the board's socket, because a person cannot damage a chosen message.
 
 **Done when** a pin toggled in `servo_task` shows 1 ms on an oscilloscope while ROS commands arrive, the watchdog resets the chip when you let `servo_task` hang, and also `pick_task` (`servo_task` must not feed it if `pick_task` has not run for 50 ms), all acceptance checks pass over the real cable, and the arm is visible in ROS again after each of 20 cable pulls and 20 resets.
 
@@ -364,7 +380,7 @@ Almost all of these cost a failure during development. The code already handles 
 |---|---|---|
 | The router ignores every serial packet | Zenoh's serial checksum is not the usual CRC-32. It uses the constant 0x04C11DB7 with right shifts, so CRC hardware and standard libraries give other values | Own table in `port/port.c` |
 | Router log: "Recv buffer is too small" | The ROS router refuses a serial link with packets under 1500 bytes | `BATCH_UNICAST_SIZE` is 1500 and the receive buffer 2048. Our own serial framing needs no packet buffers; the library's needs about four of 1.5 KB |
-| Connecting never returns | `_ZP_EXECUTOR_MAX_NUM_FUTURES` differs from `Z_RUNTIME_MAX_TASKS` | Both are 8 |
+| Connecting never returns | `_ZP_EXECUTOR_MAX_NUM_FUTURES` differs from `Z_RUNTIME_MAX_TASKS` | Both are 8; `port/port.c` does not compile if they differ |
 | The link starts again and again, and the board log says the memory pool is full | Too little memory, for example after adding a publisher. zenoh-pico does not survive a failed allocation everywhere: goals went unanswered or the board crashed | `z_malloc()` never returns NULL. It jumps back to `main()`, which starts the link again with an empty pool; the tasks carry on. Raise `PORT_POOL_BYTES` |
 | Messages cross the cable although nobody listens | `INTEREST` is switched off in `port/make_config.py`. It would prevent that, but takes 7 KB of flash and 1.4 KB of the memory pool | Off on purpose. Switch it on for a chip with room to spare |
 | Undefined `_sbrk` or a missing handler with `-flto` | Link-time optimisation drops functions that only the C library or the hardware calls | Mark them `__attribute__((used))` |
@@ -373,8 +389,9 @@ Almost all of these cost a failure during development. The code already handles 
 | The arm vanishes from ROS when nothing is happening | Pico-ROS's own loop sends a sign of life only when a message arrives | Own loop, `service_link()` |
 | A pulled cable goes unnoticed for a minute | The router's default lease is 60 s | Start the router with `lease=2000` |
 | Crash after reconnecting | The memory pool is emptied for each new connection, so old Zenoh handles point into nowhere | `pick_action_start()` clears and declares everything again |
+| The arm stays away after the cable is put back, or it is visible but deaf (found with a cable that damages or loses one message) | A disturbed handshake ends when `zp_clock_elapsed_ms_since()` gives 0. Ours gave 49 days once the limit had passed. zenoh-pico also took any message for the router's last answer | It gives 0 for a moment that has passed, as in zenoh-pico's own ports, and `changes.patch` makes the handshake fail, so the arm tries again. One case is left: if a whole message of the arm is lost in the 25 ms after the handshake, the router never learns of one service, and neither side notices. Pull the cable for more than 3 s then |
 | Fault with CFSR 00080000 | A float was used before the floating-point unit was on | `Reset_Handler` switches it on first |
-| Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only in `EMULATED` builds |
+| Hard fault without a debugger attached | Semihosting output stops at a breakpoint instruction | Only the board files for the emulator use it: `mps2`, and `stm32f405` with `EMULATED` |
 | `malloc` returns NULL | On purpose: there is no C heap that could grow into the stack | Use the pool, in the ROS link only |
 | Serial bytes lost (seen coming, not suffered) | A task has the same priority as the serial interrupt, or a higher one | Priority 1 is kept for the serial interrupt |
 | The board freezes after a lost byte (seen coming, not suffered) | A receive overrun raises the serial interrupt as well. Left uncleared, it comes back at once, and no task runs until the next byte arrives | `boards/stm32f405/board.c` clears it by reading SR and then DR, and `overrun.c` next to it tests that, because the emulator never loses a byte. Every new board file has to do the same; an STM32H5 needs `USART_ICR`, and there the freeze would be permanent |

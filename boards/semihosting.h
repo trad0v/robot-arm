@@ -1,4 +1,4 @@
-/* Text output and exit through a debugger or emulator. Without one attached, BKPT is a hard fault: EMULATED builds only. */
+/* Text output and exit through a debugger or emulator. Without one attached, BKPT is a hard fault: not for a board on its own. */
 #include <stdarg.h>
 #include <stdio.h>
 static int sh(int op, const void *arg) {

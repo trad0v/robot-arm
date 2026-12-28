@@ -5,6 +5,7 @@ Changes to Pico-ROS 3519af8 and the zenoh-pico 1.9.0 it bundles. fetch.sh and Ba
 3. zenoh-pico codec.c: two reads in one expression had no defined order. On x86 the packet size came out byte-swapped.
 4. zenoh-pico serial MTU 1500 -> 512: our own packets need a smaller buffer. The router may still send 1500.
 5. zenoh-pico manager.c: a value was used without being set. It has no effect, but it stopped the memory-checked PC build.
+6. zenoh-pico transport.c: any message counted as the router's last answer in the handshake. After a lost frame the arm was visible but deaf.
 
 diff --git a/src/picoros.c b/src/picoros.c
 --- a/src/picoros.c
@@ -110,3 +111,16 @@ diff --git a/thirdparty/zenoh-pico/src/transport/manager.c b/thirdparty/zenoh-pi
              ret = _z_unicast_open_client(&tp_param, zl, local_zid);
              if (ret != _Z_RES_OK) {
                  _z_link_free(&zl);
+diff --git a/thirdparty/zenoh-pico/src/transport/unicast/transport.c b/thirdparty/zenoh-pico/src/transport/unicast/transport.c
+--- a/thirdparty/zenoh-pico/src/transport/unicast/transport.c
++++ b/thirdparty/zenoh-pico/src/transport/unicast/transport.c
+@@ -186,8 +186,7 @@
+     _Z_RETURN_IF_ERR(_z_link_recv_t_msg(&oam, zl, socket, recv_deadline));
+     if ((_Z_MID(oam._header) != _Z_MID_T_OPEN) || !_Z_HAS_FLAG(oam._header, _Z_FLAG_T_OPEN_A)) {
+         _z_t_msg_clear(&oam);
+-        _Z_ERROR_LOG(_Z_ERR_MESSAGE_UNEXPECTED);
+-        ret = _Z_ERR_MESSAGE_UNEXPECTED;
++        _Z_ERROR_RETURN(_Z_ERR_MESSAGE_UNEXPECTED);
+     }
+     // THIS LOG STRING USED IN TEST, change with caution
+     _Z_DEBUG("Received Z_OPEN(Ack)");
