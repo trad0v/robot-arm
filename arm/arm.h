@@ -9,7 +9,8 @@ typedef struct { float q[4]; float grip; float grip_force; } joint_state_t;
 /* TRACK is rate limited. HOLD stops the arm where it is, and has no pose: servo_task takes its own next good sample, because the
    one that the sender knows may be old. Closed or closing fingers keep their command, opening ones stop. */
 typedef enum { TARGET_TRACK, TARGET_HOLD } target_mode_t;
-typedef struct { joints_t pose; target_mode_t mode; } joint_target_t;
+/* A pick target carries its job ID (nonzero), and requires an empty hand until the first closing target. */
+typedef struct { joints_t pose; target_mode_t mode; uint32_t pick_id; bool require_empty; } joint_target_t;
 
 typedef enum { PICK_IDLE, PICK_APPROACH, PICK_DESCEND, PICK_GRIP, PICK_LIFT, PICK_DONE, PICK_FAILED, PICK_CANCELED } pick_phase_t;
 typedef struct { uint32_t id; vec3_t at; float open_width; float force; } pick_cmd_t;
@@ -26,6 +27,8 @@ TOPIC(pick_cancel, uint32_t)         /* ROS bridge -> pick task: id to cancel */
 TOPIC(pick_status, pick_status_t)    /* pick task -> ROS bridge */
 TOPIC(joint_target, joint_target_t)        /* pick task -> servo task */
 TOPIC(joint_state, joint_state_t)    /* servo task -> everyone */
+TOPIC(grip_fault, uint32_t)          /* servo task -> pick task: job stopped by the empty-hand interlock */
+TOPIC(joint_command, joints_t)       /* servo task -> pick task: where it has sent the servos. A loaded arm hangs a little below that */
 
 bool arm_ik(vec3_t p, float grip, joints_t *out);             /* tool pointing down; false if unreachable */
 vec3_t arm_fk(const float q[4]);
@@ -36,9 +39,10 @@ void pick_task(void);                                         /* 100 Hz */
    it has no power. Replies count for up to 10 ms, but not those from before a loss of power. Never fill in an older one or
    the commanded value, because the arm may have sagged or been pushed. Ask each servo at least 200 times per second, and do
    not filter its angles: PLAN.md says why.
-   grip_force: newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise: with
-   any other value the arm refuses goals, and above 0 it closes the hand after a reset. NaN while it is unknown. The arm does
-   not start before the force has been valid for 20 ms. Without a sensor, return 0.
+   grip_force: newtons, and exactly 0 while the hand is empty. Subtract the offset of the sensor and cut off its noise, also
+   while the arm moves: with any other value the arm refuses goals and ends a pick before intentional closing, and above 0 it closes
+   the hand after a reset. NaN while it is unknown. The arm does not start before the force has been valid for 20 ms. Without a
+   sensor, return 0.
    write: not called after a false. That makes the last command void. The driver must not repeat it either, neither from the
    buffer of its bus transfers nor with a timer that goes on sending pulses: a servo that gets its power back waits for the
    next write.

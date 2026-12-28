@@ -45,7 +45,7 @@ flowchart TD
     Bridge -->|"pick_cmd and pick_cancel"| Pick["pick_task · 100 Hz"]
     Pick -->|"pick_status"| Bridge
     Pick -->|"joint_target · TRACK or HOLD"| Servo["servo_task · 1 kHz"]
-    Servo -->|"joint_state"| Pick
+    Servo -->|"joint_state, joint_command and grip_fault"| Pick
     Servo -->|"joint_state at admission"| Bridge
     Servo <-->|"Read and write"| Sim["Simulated joints and gripper"]
 ```
@@ -72,10 +72,12 @@ The preset must be `bolt`, `cup` or `generic`. Only the companion will resolve n
 
 | Finding | Change or remaining work |
 |---|---|
-| A second pick could drop a held part | Check for an unloaded hand at admission and again before opening. Reject missing or invalid force samples. |
-| A point below the simulated table could pass inverse kinematics | Refuse negative Z. Abort if the initial vertical rise is impossible. Swept-volume collision checking is still needed. |
+| A second pick could drop a held part | Check for an unloaded hand at admission and in the servo task until intentional closing begins. Latch contact or invalid force against the pick ID, stop motion and prevent further opening. |
+| A point below the simulated table could pass inverse kinematics | Refuse negative Z. Swept-volume collision checking is still needed. |
 | One missing joint sample became the command, and servo power came back to an old one | Send nothing while a joint is unknown and end the pick. Start again from the measured pose. The hardware driver must remember every loss of servo power, however short. |
 | A failed encoder could send the arm to a wrong pose | Do not use an angle that the joint cannot have, and stand still. If that lasts, refuse goals until a reset. After an emergency stop the arm may be anywhere, so there a wrong angle goes unnoticed: find the broken encoder first. |
+| Turning a tilted tool upright on the spot could drive it into the table | Raise the arm to a fixed ready pose first. The shoulder goes up before the other joints, and comes down after the elbow. Do the same when the hand is too far out to rise from where it is. A tool that is only slightly tilted keeps its tilt until the hand is 1 cm higher. If the arm sinks instead, for example because a joint is slow, end the pick. |
+| A straight path between two reachable points often ran through the base | Change radius, yaw and height in proportion. The hand then swings around the base at crossing height, so keep that arc clear. |
 | A timeout left an active drive target | On cancellation or fault, hold the next measured pose that can be trusted. A closed hand keeps its command. |
 | Cable loss can leave the client unsure of the outcome | The controller continues locally. Query the same UUID after reconnecting. Only the latest accepted goal survives. A reset loses it. Reconcile the grip before retrying. |
 | Simulator and CAD geometry differ | The simulator uses 200/180 mm links. CAD uses 135/130 mm and adds wrist roll. Calibrate the model and constrain roll for four-axis operation. |
