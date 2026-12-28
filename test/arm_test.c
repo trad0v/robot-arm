@@ -5,7 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "arm.h"
-extern bool sim_stolen, sim_jammed, sim_stuck_fingers, sim_invalid_force, sim_zero_force, sim_invalid_grip, sim_zero_grip, sim_unpowered, sim_flaky, sim_hanging, sim_touched;
+extern bool sim_stolen, sim_jammed, sim_stuck_fingers, sim_invalid_force, sim_zero_force, sim_invalid_grip, sim_zero_grip, sim_unpowered, sim_flaky, sim_hanging, sim_touched, sim_button;
 extern int sim_dead_encoder;
 extern float sim_signal, sim_grip_speed;
 extern unsigned sim_commands, sim_reads, sim_silence, sim_empty, sim_cut;
@@ -140,6 +140,7 @@ int main(void) {
     const vec3_t bolt = { 0.25f, 0.05f, 0.02f };
     joint_state_t before, after;
 
+    sim_button = false;
     fflush(stdout);
     if (fork() == 0) {                                         /* only a new process starts the controller afresh, as a reset does */
         sim_load();

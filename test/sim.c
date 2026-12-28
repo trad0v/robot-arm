@@ -1,7 +1,8 @@
 /* Simulated servos plus one 30 mm wide object standing at (0.25, 0.05, 0.02), and an emergency stop at (0.20, 0.12, 0.06):
-   a hand that touches it takes servo power away for 5 ms. test/acceptance.py goes there. */
+   a hand that touches it takes servo power away for 5 ms. test/acceptance.py goes there, test/arm_test.c leaves it out. */
 #include "arm.h"
 #include <math.h>
+bool sim_button = true;                                           /* the emergency stop is there */
 /* faults, for test/arm_test.c */
 bool sim_stolen, sim_jammed, sim_stuck_fingers;                   /* the object is taken away; the joints are blocked; the fingers are */
 bool sim_invalid_force, sim_zero_force;                           /* the force reads NaN; it reads 0 whatever the hand holds */
@@ -35,7 +36,7 @@ static void move(void) {
     for (int i = 0; i < 4 && !sim_jammed; i++) pos.q[i] += 0.05f * (last.q[i] - sim_droop[i] - pos.q[i]);
     vec3_t t = arm_fk(pos.q);
     bool near = at(t, 0.25f, 0.05f, 0.02f, 0.015f), press = at(t, 0.20f, 0.12f, 0.06f, 0.001f);
-    if (press && !pressed) sim_cut = 5;
+    if (sim_button && press && !pressed) sim_cut = 5;
     pressed = press;
     float want = pos.grip + fmaxf(-sim_grip_speed, fminf(sim_grip_speed, 0.05f * (last.grip - pos.grip)));
     if (sim_stolen) removed = true;
