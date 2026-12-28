@@ -26,6 +26,7 @@ TOPIC(pick_cancel, uint32_t)         /* ROS bridge -> pick task: id to cancel */
 TOPIC(pick_status, pick_status_t)    /* pick task -> ROS bridge */
 TOPIC(joint_target, joint_target_t)        /* pick task -> servo task */
 TOPIC(joint_state, joint_state_t)    /* servo task -> everyone */
+TOPIC(joint_command, joints_t)       /* servo task -> pick task: where it has sent the servos. A loaded arm hangs a little below that */
 
 bool arm_ik(vec3_t p, float grip, joints_t *out);             /* tool pointing down; false if unreachable */
 vec3_t arm_fk(const float q[4]);

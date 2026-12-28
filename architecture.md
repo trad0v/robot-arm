@@ -45,7 +45,7 @@ flowchart TD
     Bridge -->|"pick_cmd and pick_cancel"| Pick["pick_task · 100 Hz"]
     Pick -->|"pick_status"| Bridge
     Pick -->|"joint_target · TRACK or HOLD"| Servo["servo_task · 1 kHz"]
-    Servo -->|"joint_state"| Pick
+    Servo -->|"joint_state and joint_command"| Pick
     Servo -->|"joint_state at admission"| Bridge
     Servo <-->|"Read and write"| Sim["Simulated joints and gripper"]
 ```

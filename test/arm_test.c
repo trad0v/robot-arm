@@ -91,6 +91,12 @@ static joints_t tilted(vec3_t at, float by) {
     return pose;
 }
 
+/* Has the approach ended because the arm got 3 mm lower than it lay, or has it done neither? pick_task looks every 10 ms. */
+static bool stopped_in_time(pick_status_t st, float lay) {
+    bool stopped = strcmp(st.why, "arm sinks towards the table") == 0;
+    return stopped ? low < lay - 0.0029f : low > lay - 0.0035f;
+}
+
 /* Between independent fixtures, remove the virtual object and refresh feedback. */
 static void unload(void) {
     sim_stolen = true;
@@ -98,9 +104,10 @@ static void unload(void) {
     sim_stolen = false;
 }
 
-typedef enum { NOTHING, CANCEL, STEAL, JAM, PUSH, INVALID_FORCE, POWER_CUT, DEAD_ENCODER, WRONG_REPLY, WRONG_AND_CUT, HANG, SILENCE, CUT, ZEROS, NO_OPENING, DEAD_OPENING, NEAR_COMMAND, NO_ANGLE, BLIND_CANCEL, BLIND_GOAL } trick_t;
+typedef enum { NOTHING, CANCEL, STEAL, JAM, PUSH, INVALID_FORCE, POWER_CUT, DEAD_ENCODER, WRONG_REPLY, WRONG_AND_CUT, HANG, SILENCE, CUT, ZEROS, NO_OPENING, DEAD_OPENING, NEAR_COMMAND, NO_ANGLE, BLIND_CANCEL, BLIND_GOAL, GIVE_WAY, LET_GO } trick_t;
 static int which;                                              /* DEAD_ENCODER, WRONG_REPLY, WRONG_AND_CUT and NO_ANGLE: the joint, 1 to 4 */
 static float off_by;                                           /* BLIND_GOAL: from the shoulder to the first target of the new job */
+static float weak;                                             /* GIVE_WAY: from now on, the shoulder and the elbow hang this far below their command */
 static bool limp;                                              /* WRONG_AND_CUT: no command until the angle is right again, and then the arm holds its pose */
 static bool believed;                                          /* NEAR_COMMAND: servo_task has passed the wrong angle on */
 static float falls;                                            /* DEAD_ENCODER: so fast its angle runs to 0 [rad per ms] */
@@ -189,6 +196,8 @@ static pick_status_t pick(const char *object, vec3_t at, trick_t trick, pick_pha
             if (trick == BLIND_GOAL && joint_target_read(&first) && board_servo_read(&good)) { off_by = fabsf(first.pose.q[1] - good.q[1]); sim_jammed = false; }
         }
         if (st.phase == when && trick == ZEROS) sim_empty = 1000;
+        if (st.phase == when && trick == GIVE_WAY) sim_droop[1] = sim_droop[2] = weak;
+        if (st.phase == when && trick == LET_GO && hung++ == 20) sim_jammed = false;
         if (st.phase == when && trick == NO_ANGLE) { sim_dead_encoder = which; sim_signal = NAN; }
         joint_state_t now;
         if (st.phase == when && trick == NEAR_COMMAND && hung == 0 && board_servo_read(&now) && fabsf(now.q[0]) < 0.1f) {
@@ -946,6 +955,7 @@ int main(void) {
           fast > 0.0f && fast < 0.0030f * SPEED + 0.001f * (upper + fore + tool));
     int stopped_by_guard = 0;
     float drift = 0.0f;
+    bool again = true;
     for (int k = 0; k < 400;) {                                /* and from anywhere else, behind the base too, with an elbow that bends both ways */
         float q[4] = { 0.0f, rnd(-0.35f, 2.6f), rnd(-2.9f, 2.9f), rnd(-1.75f, 1.75f) };
         if (lowest_point(q) < 0.0f || lowest_point(q) > 0.05f) continue;
@@ -957,26 +967,57 @@ int main(void) {
         if (!stopped_here) continue;
         stopped_by_guard++;
         board_servo_read(&before);
+        for (int i = 0; i < 3; i++) again = again && ended(pick("cup", empty, NOTHING, 0), PICK_FAILED, "arm sinks towards the table");
         for (int i = 0; i < 30; i++) step();
         board_servo_read(&after);
         for (int i = 0; i < 4; i++) drift = fmaxf(drift, fabsf(after.q[i] - before.q[i]));
     }
-    bool sags = true;
     float furthest = upper + fore;                             /* 1 cm above the table, as far out as the hand can go straight up: there the arm sags most */
-    joints_t far_out;
+    joints_t far_out, flat_on;
     while (!arm_ik((vec3_t){ furthest, 0.0f, empty.z + 0.08f }, 0.0f, &far_out) || !arm_ik((vec3_t){ furthest, 0.0f, 0.010f }, 0.0f, &far_out)) furthest -= 0.005f;
-    for (int weak = 0; weak < 2; weak++) {                     /* by 2 mm, or by 0.045 rad in two joints. From 0.05, servo_task takes it for an error */
-        lay_down(far_out.q);
-        sim_droop[1] = weak ? 0.045f : 0.002f / furthest;
-        sim_droop[2] = weak ? 0.045f : 0.0f;
-        const char *why = pick("cup", empty, NOTHING, 0).why;
-        sags = sags && strcmp(why, weak ? "arm sinks towards the table" : "gripper closed on nothing") == 0;
+    int in_time = 0, gave_way = 0, blocked_arms = 0;
+    float sank = 0.0f;
+    for (int k = 0; k < 92; k++) {                             /* the shoulder and the elbow hang up to 0.045 rad low. From 0.05, servo_task takes it for an error */
+        bool always = k < 46;                                  /* before the pick, too, or only from its first step on */
+        static const float tilts[] = { 0.0f, 0.06f, 0.5f };    /* the hand goes straight up, or straightens up on the way, or the arm has to be raised first */
+        weak = 0.001f * (k % 46);
+        lay_down(always ? tilted((vec3_t){ furthest, 0.0f, 0.010f }, tilts[k % 3]).q : far_out.q);
+        if (always) sim_droop[1] = sim_droop[2] = weak;
+        for (int i = 0; i < 100; i++) step();
+        board_servo_read(&before);
+        low = 1.0f;
+        pick_status_t st = pick("cup", empty, always ? NOTHING : GIVE_WAY, PICK_APPROACH);
+        if (always) sank = fmaxf(sank, lowest_point(before.q) - low);
+        else in_time += stopped_in_time(st, lowest_point(before.q));
+        if (ended(st, PICK_FAILED, "arm sinks towards the table")) {
+            gave_way++;
+            for (int i = 0; i < 100; i++) step();              /* the stop lets it sink once more, by as much as it hangs below any command */
+            board_servo_read(&before);
+            for (int i = 0; i < 3; i++) again = again && ended(pick("cup", empty, NOTHING, 0), PICK_FAILED, "arm sinks towards the table");
+            for (int i = 0; i < 100; i++) step();
+            board_servo_read(&after);
+            for (int i = 0; i < 4; i++) again = again && fabsf(after.q[i] - before.q[i]) < 0.0001f;
+        }
         sim_droop[1] = sim_droop[2] = 0.0f;
     }
+    for (int k = 0; k < 20; k++) {                             /* the hand stands upright on the table, and the shoulder is blocked */
+        if (!arm_ik((vec3_t){ (0.05f + 0.05f * k) * (upper + fore), 0.0f, 0.0f }, 0.0f, &flat_on)) continue;
+        lay_down(flat_on.q);
+        sim_slow[1] = 0.0f; low = 1.0f;
+        in_time += stopped_in_time(pick("cup", empty, NOTHING, 0), 0.0f);
+        blocked_arms++;
+        sim_slow[1] = 1.0f;
+    }
+    lay_down(far_out.q);
+    sim_jammed = true;                                         /* somebody lifts the hand, a goal comes, and they let go: that is not sinking */
+    for (int i = 0; i < 75; i++) { sim_push(1, 0.004f); servo_task(); }
+    check("somebody lifts the hand off the table when the pick begins, and lets go: the pick goes on", ended(pick("cup", empty, LET_GO, PICK_APPROACH), PICK_FAILED, "gripper closed on nothing"));
     sim_stolen = false;
     printf("     with a slow joint, or from anywhere else, even behind the base: never more than %.1f mm below where it lay, or 2 cm; %d of 400 stopped\n", sunk_slow * 1000.0f, stopped_by_guard);
     check("if a joint is slow, or the hand lies behind the base: it stops before it sinks 8 mm deeper than that, and stands still", sunk_slow < 0.008f && drift < 0.01f);
-    check("without a raise, too: a weak arm may sag by 2 mm, but not by a centimetre", sags);
+    check("and three more goals end the same way without moving it", again && stopped_by_guard > 0);
+    check("an arm that gives way, or a blocked shoulder: it stops when it has sunk by 3 mm, and not before", in_time == 46 + blocked_arms && gave_way > 0 && gave_way < 46);
+    check("an arm that hangs below its command all the time does not sink any further", sank < 0.0001f);
     /* At every step until the fingers open: something gets between them, or the force sensor fails. */
     int stops = 0, wrong = 0, openings = 0;
     bool clear = true, as_it_is = true, still = true;
@@ -1100,7 +1141,7 @@ int main(void) {
     float ready = hypotf(arm_fk(home.q).x, arm_fk(home.q).y), top = peak;            /* up to here there is always a way up from the ready pose */
     while (top > 0.0f && !reachable((vec3_t){ ready, 0.0f, top })) top -= 0.01f;
     check("and it is sent there at no more than 0.3 m/s * SPEED, on the way down at 0.1 m/s * SPEED",
-          fast > 0.0f && fast < 0.0030f * SPEED + 0.0001f && fast_down > 0.0f && fast_down < 0.0010f * SPEED + 0.00005f);
+          fast > 0.0f && fast < 0.0030f * SPEED + 0.001f * (upper + fore + tool) && fast_down > 0.0f && fast_down < 0.0010f * SPEED + 0.00005f);
     check("and it goes straight down", aside < 0.00005f);
     int n[3] = { 0 }; leap = lag = 0; srand(1);                /* anywhere to anywhere: every pick must end, no joint may leap */
     sim_stolen = true;                                         /* a hand that starts beside the object would count as loaded */

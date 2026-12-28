@@ -70,7 +70,7 @@ flowchart LR
   ros -->|"pick_cmd, pick_cancel"| pick
   pick -->|"pick_status"| ros
   pick -->|"joint_target"| servo
-  servo -->|"joint_state"| pick
+  servo -->|"joint_state, joint_command"| pick
   servo <--> hw
 ```
 
@@ -183,7 +183,7 @@ float32 progress               # 0..1
 | Nothing there | `ABORTED`, "gripper closed on nothing" |
 | Object lost while lifting | `ABORTED`, "object slipped" |
 | A joint is blocked for 15 s (60 s at a quarter of the speed) | `ABORTED`, "timed out" |
-| At the start of a pick, the arm gets lower instead of higher, for example because a joint is weak or much slower than the others, or because the hand lay behind the base | `ABORTED`, "arm sinks towards the table", after a few millimetres. The next goal would end the same way, so first cut servo power and lift the arm by hand, with the hand in front of the base |
+| At the start of a pick, the arm gets lower instead of higher, for example because a joint gives way or is much slower than the others, or because the hand lay behind the base | `ABORTED`, "arm sinks towards the table", after a few millimetres. A weak arm then sinks a little further (section 4). Further goals end the same way, without moving the arm, until servo power has been cut. Then lift the arm by hand, with the hand in front of the base |
 | Servo power is cut, even for a moment, or a servo does not answer for 20 ms | `ABORTED`, "joint feedback lost". When the servos are back, the arm stays where it is, and an open hand stays open. One that was closed closes again, unless somebody has pulled its fingers apart |
 | An encoder gives impossible angles | `ABORTED`, "joint feedback lost". The arm stands still and refuses goals until a reset |
 | The object is so high (from about 25 cm in the simulator) that the hand cannot get above it from where it is | `ABORTED`, "path leaves the workspace", before the arm moves |
